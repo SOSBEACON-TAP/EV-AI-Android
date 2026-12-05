@@ -75,10 +75,7 @@ fun LaunchSplash(onDone: () -> Unit) {
     val accent = Ui.accentColor()
     Box(Modifier.fillMaxSize().background(Color(0xFF05060A)), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
-            val spin = androidx.compose.animation.core.rememberInfiniteTransition()
-            val turn by spin.animateFloat(0f, 360f, androidx.compose.animation.core.infiniteRepeatable(
-                androidx.compose.animation.core.tween(9000, easing = androidx.compose.animation.core.LinearEasing)))
-            Image(painterResource(R.drawable.ev_logo), null, Modifier.size(96.dp).rotate(turn))      // the EV ring turns while it loads
+            SpinRings(96.dp)      // every ring of the EV logo turns on its own while it loads
             Spacer(Modifier.height(28.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val on = (p * 20).toInt()
