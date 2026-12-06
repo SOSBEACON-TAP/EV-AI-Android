@@ -66,6 +66,14 @@
 
 
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <receiver android:name=".SendLaterReceiver" android:exported="false" />
+        <activity
+            android:name=".SendLaterActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">

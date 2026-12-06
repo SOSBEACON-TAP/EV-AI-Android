@@ -80,4 +80,15 @@ object Store {
         val l = objs("reminders"); l.add(JSONObject().put("id", r.id).put("at", r.at).put("x", r.text)); saveObjs("reminders", l)
     }
     fun removeReminder(id: Int) { val l = objs("reminders"); l.removeAll { it.getInt("id") == id }; saveObjs("reminders", l) }
+
+    // ---- messages scheduled for later (WhatsApp, email, SMS) ----
+    data class Send(val id: Int, val at: Long, val kind: String, val to: String, val subject: String, val body: String)
+    fun sends(): List<Send> = objs("sends").map {
+        Send(it.getInt("id"), it.getLong("at"), it.getString("k"), it.getString("to"), it.optString("s"), it.getString("b"))
+    }
+    fun addSend(x: Send) {
+        val l = objs("sends")
+        l.add(JSONObject().put("id", x.id).put("at", x.at).put("k", x.kind).put("to", x.to).put("s", x.subject).put("b", x.body)); saveObjs("sends", l)
+    }
+    fun removeSend(id: Int) { val l = objs("sends"); l.removeAll { it.getInt("id") == id }; saveObjs("sends", l) }
 }

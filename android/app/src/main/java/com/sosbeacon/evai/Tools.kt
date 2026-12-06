@@ -75,6 +75,12 @@ object Tools {
         return out
     }
 
+    /** Runs a tool the user already approved when they scheduled it (a scheduled send): no mode or confirmation gate. */
+    fun runApproved(name: String, args: JSONObject): String {
+        val t = all.firstOrNull { it.name == name } ?: return "Unknown tool $name"
+        return try { t.fn(args.put("confirmed", true)) } catch (e: Exception) { "That failed: ${e.message ?: e.javaClass.simpleName}" }
+    }
+
     // ---------------- helpers ----------------
     private fun go(i: Intent) { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     private fun has(p: String) = ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
@@ -230,6 +236,31 @@ object Tools {
             if (at < System.currentTimeMillis()) return@def "That time has already passed."
             Reminders.schedule(ctx, at, a.getString("text"))
             "Reminder set for " + SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(at)) + "."
+        }
+        def("schedule_message", "Send a WhatsApp message, email or SMS LATER at a set time. Use minutes (from now) OR at (local time 'yyyy-MM-dd HH:mm'). " +
+            "At that time EV opens the app and sends it (a notification appears; if Accessibility is on, EV presses Send itself).",
+            "*kind:string:whatsapp, email or sms", "*to:string:Contact name, number or email address", "*body:string:The message text",
+            "subject:string:Email subject", "minutes:number:Minutes from now", "at:string:Local date and time yyyy-MM-dd HH:mm",
+            "confirmed:boolean:true once the user approved") { a ->
+            val kind = a.getString("kind").lowercase()
+            if (kind !in listOf("whatsapp", "email", "sms")) return@def "I can schedule a WhatsApp message, an email or an SMS."
+            val at = if (a.has("minutes")) System.currentTimeMillis() + (a.getDouble("minutes") * 60000).toLong()
+            else (try { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).parse(a.optString("at"))?.time } catch (e: Exception) { null })
+                ?: return@def "I need a time. Give minutes from now, or a date and time like 2026-12-07 09:00."
+            if (at < System.currentTimeMillis()) return@def "That time has already passed."
+            needConfirm(a, "send a $kind to ${a.getString("to")} at " + SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(at)))?.let { return@def it }
+            SendLater.schedule(ctx, at, kind, a.getString("to"), a.optString("subject"), a.getString("body"))
+            "Scheduled for " + SimpleDateFormat("EEE d MMM, HH:mm", Locale.getDefault()).format(Date(at)) + ". Keep the phone on; I will send it then."
+        }
+        def("list_scheduled", "List the messages waiting to be sent later.") {
+            val l = Store.sends().sortedBy { x -> x.at }
+            if (l.isEmpty()) "Nothing scheduled." else l.mapIndexed { i, x ->
+                "${i + 1}. ${x.kind} to ${x.to} at ${SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(x.at))}: ${x.body.take(40)}" }.joinToString("\n")
+        }
+        def("cancel_scheduled", "Cancel a scheduled message by number from list_scheduled.", "*which:string:Number or words from it") { a ->
+            val l = Store.sends().sortedBy { x -> x.at }; val k = a.getString("which")
+            val x = k.toIntOrNull()?.let { n -> l.getOrNull(n - 1) } ?: l.firstOrNull { y -> y.to.contains(k, true) || y.body.contains(k, true) }
+            if (x == null) "No matching scheduled message." else { SendLater.cancel(ctx, x.id); "Cancelled the ${x.kind} to ${x.to}." }
         }
         def("list_reminders", "List upcoming reminders and timers.") {
             val l = Store.reminders().sortedBy { r -> r.at }
