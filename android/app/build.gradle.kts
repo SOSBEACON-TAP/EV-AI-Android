@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1000
-        versionName = "1.0.6"
+        versionName = "1.0.7"
     }
     signingConfigs {
         getByName("debug") {
@@ -44,4 +44,5 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("com.google.android.gms:play-services-auth:21.2.0")
 }

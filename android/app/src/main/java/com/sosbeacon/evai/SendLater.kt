@@ -15,7 +15,11 @@ import org.json.JSONObject
 
 /** SEND LATER on the phone: a WhatsApp message, email or SMS that waits for its time, even when the computer is off. */
 class SendLaterReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) { SendLater.fire(context, intent.getIntExtra("id", 0)) }
+    override fun onReceive(context: Context, intent: Intent) {
+        val pr = goAsync()                               // sending (SMS, or email through Gmail) needs a moment and may use the network
+        val id = intent.getIntExtra("id", 0)
+        Thread { try { SendLater.fire(context.applicationContext, id) } finally { pr.finish() } }.start()
+    }
 }
 
 /** Opens over the lock screen at the scheduled time, runs the send, and closes itself. */
@@ -62,7 +66,7 @@ object SendLater {
     /** The alarm went off. SMS can be sent quietly; WhatsApp and email need their app on the screen, so a notification opens it. */
     fun fire(c: Context, id: Int) {
         val x = Store.sends().firstOrNull { it.id == id } ?: return
-        if (x.kind == "sms") { run(c, id); return }
+        if (x.kind == "sms" || (x.kind == "email" && Google.signedIn())) { run(c, id); return }   // SMS, and email once signed in with Google, go out without opening anything
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CH, "Scheduled messages", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(c, id, Intent(c, SendLaterActivity::class.java).putExtra("id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

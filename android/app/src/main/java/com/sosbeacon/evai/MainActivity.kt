@@ -10,6 +10,7 @@ import android.speech.RecognizerIntent
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -416,6 +417,7 @@ fun SettingsScreen() {
         Section("You") {
             OutlinedTextField(name, { name = it; Prefs.userName = it }, Modifier.fillMaxWidth(), label = { Text("Your name") }, singleLine = true)
         }
+        GoogleSection()
         Section("Personality and voice") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Personality.ALL.forEach { (k, v) ->
@@ -533,5 +535,29 @@ fun ComputerScreen() {
                 modifier = Modifier.padding(top = 8.dp)) { Text("Test a call now") }
         }
         if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+
+@Composable
+fun GoogleSection() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var email by remember { mutableStateOf(Prefs.googleEmail) }
+    var note by remember { mutableStateOf("") }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        Google.fromIntent(ctx, r.data) { msg -> note = msg; email = Prefs.googleEmail }
+    }
+    Section("Google account") {
+        Text(if (email.isNotEmpty()) "Signed in as $email" else "Not signed in")
+        Text("Lets EV send email through Gmail by itself (scheduled emails too, even with the screen off), add events to your calendar, read what is coming up and look up your Google contacts.",
+            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                note = "Opening Google..."
+                Google.begin(ctx, { sender -> launcher.launch(IntentSenderRequest.Builder(sender).build()) }) { msg -> note = msg; email = Prefs.googleEmail }
+            }) { Text(if (email.isEmpty()) "Sign in with Google" else "Use another account") }
+            if (email.isNotEmpty()) OutlinedButton(onClick = { Google.signOut(); email = ""; note = "Signed out of EV. To remove its access completely, open your Google account, Security, Third-party access." }) { Text("Sign out") }
+        }
+        if (note.isNotEmpty()) Text(note, modifier = Modifier.padding(top = 6.dp))
     }
 }

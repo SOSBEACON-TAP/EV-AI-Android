@@ -54,4 +54,5 @@ object Prefs {
     var autoUpdate by BoolPref("auto_update", true)
     var lastUpdateCheck by LongPref("last_update_check", 0L)
     var updateNote by StrPref("update_note", "")
+    var googleEmail by StrPref("google_email", "")
 }

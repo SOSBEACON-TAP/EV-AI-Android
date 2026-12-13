@@ -218,12 +218,36 @@ object Tools {
         def("send_email", "Send an email with the phone's Gmail app.",
             "*to:string:Email address", "*subject:string:Subject", "*body:string:Message body", "confirmed:boolean:true once the user approved sending") { a ->
             needConfirm(a, "Email to ${a.getString("to")}: ${a.getString("subject")}")?.let { return@def it }
+            var toAddr = a.getString("to").trim()
+            if (Google.signedIn()) {          // signed in with Google: Gmail sends it by itself, even when the screen is off
+                if (!toAddr.contains("@")) toAddr = Google.emailFor(toAddr) ?: return@def "I couldn't find an email address for ${a.getString("to")} in your Google contacts."
+                val err = Google.sendMail(toAddr, a.getString("subject"), a.getString("body"))
+                if (err == null) return@def "Email sent to $toAddr."
+                if (!err.startsWith("Google needs")) return@def err         // a real refusal: say so instead of opening Gmail
+            }
             val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).putExtra(Intent.EXTRA_EMAIL, arrayOf(a.getString("to")))
                 .putExtra(Intent.EXTRA_SUBJECT, a.getString("subject")).putExtra(Intent.EXTRA_TEXT, a.getString("body"))
             if (ctx.packageManager.getLaunchIntentForPackage("com.google.android.gm") != null) i.setPackage("com.google.android.gm")
             EvAccess.armAutoSend("com.google.android.gm"); go(i)
             if (EvAccess.enabled(ctx)) "Sending the email to ${a.getString("to")}."
             else "The email is ready in Gmail. Turn on EV AI in Accessibility settings and I'll press Send for you."
+        }
+        def("calendar_add_event", "Add an event to the user's Google Calendar (needs Google sign-in). Use at = local time 'yyyy-MM-dd HH:mm'.",
+            "*title:string:Event title", "*at:string:Local date and time yyyy-MM-dd HH:mm", "minutes:number:Length in minutes (default 60)") { a ->
+            if (!Google.signedIn()) return@def "Sign in with Google first: Settings, Google account."
+            val start = try { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).parse(a.getString("at"))?.time } catch (e: Exception) { null }
+                ?: return@def "I need the date and time like 2026-12-20 18:30."
+            Google.addEvent(a.getString("title"), start, a.optInt("minutes", 60).coerceIn(5, 1440))
+        }
+        def("calendar_events", "Read the user's Google Calendar: what is coming up in the next days (needs Google sign-in).", "days:number:How many days ahead (default 1)") { a ->
+            if (!Google.signedIn()) return@def "Sign in with Google first: Settings, Google account."
+            Google.events(a.optInt("days", 1).coerceIn(1, 31))
+        }
+        def("google_contacts", "Look up someone in the user's Google contacts: email and phone (needs Google sign-in).", "*name:string:Name or part of it") { a ->
+            if (!Google.signedIn()) return@def "Sign in with Google first: Settings, Google account."
+            val l = Google.people(a.getString("name")) ?: return@def "Google would not list your contacts. Sign in again in Settings."
+            if (l.isEmpty()) "No Google contact matches." else l.take(8).joinToString("\n") { p ->
+                p.name + (if (p.email.isNotEmpty()) "  " + p.email else "") + (if (p.phone.isNotEmpty()) "  " + p.phone else "") }
         }
         def("set_timer", "Set a countdown timer.", "*minutes:number:Minutes from now", "label:string:What it is for") { a ->
             val m = a.getDouble("minutes"); val label = a.optString("label", "Timer")
@@ -363,7 +387,9 @@ object Tools {
         def("go_home", "Return to the phone's home screen.") { if (EvAccess.goHome()) "Home." else "Turn on EV AI in Accessibility settings so I can do that." }
         def("morning_briefing", "Gather date, battery, to-dos and reminders for a morning briefing.") {
             val sb = StringBuilder(run("get_datetime", JSONObject())).append("\n").append(run("get_phone_info", JSONObject()))
-            sb.append("\nTo-dos:\n").append(run("list_todos", JSONObject())).append("\nReminders:\n").append(run("list_reminders", JSONObject())); sb.toString()
+            sb.append("\nTo-dos:\n").append(run("list_todos", JSONObject())).append("\nReminders:\n").append(run("list_reminders", JSONObject()))
+            if (Google.signedIn()) sb.append("\nCalendar (next 24 hours):\n").append(try { Google.events(1) } catch (e: Exception) { "could not read it" })
+            sb.toString()
         }
     }
 
