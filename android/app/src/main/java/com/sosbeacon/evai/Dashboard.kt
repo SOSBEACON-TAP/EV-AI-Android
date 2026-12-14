@@ -212,7 +212,6 @@ fun ToolsPanel(openScreen: (String) -> Unit) {
         EvButton("🕒 Scheduled", accent = red) { openScreen("scheduled") }
         EvButton("📅 Agenda", accent = red) { openScreen("agenda") }
         EvButton("🧠 EV Brain", accent = red) { openScreen("brain") }
-        EvButton("📡 Radar", accent = red) { openScreen("radar") }
         EvButton("🎞 Scroll counter", accent = red) { openScreen("scrolls") }
         EvButton("🩺 Error Doctor", accent = red) { openScreen("doctor") }
     }
