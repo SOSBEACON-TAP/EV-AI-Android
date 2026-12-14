@@ -139,7 +139,7 @@ fun EvRoot() {
                     androidx.activity.compose.BackHandler { screen = "home" }
                     val title = when (screen) {
                         "actions" -> "Quick Actions"; "focus" -> "Focus"; "insights" -> "App Insights"
-                        "files" -> "File Finder"; "computer" -> "Computer"; "radar" -> "Radar"; "doctor" -> "Error Doctor"; "karen" -> "Karen mode"; "scrolls" -> "Scroll counter"; "brain" -> "EV Brain"; else -> "Settings"
+                        "files" -> "File Finder"; "computer" -> "Computer"; "radar" -> "Radar"; "doctor" -> "Error Doctor"; "karen" -> "Karen mode"; "scrolls" -> "Scroll counter"; "brain" -> "EV Brain"; "agenda" -> "Agenda"; "scheduled" -> "Scheduled"; else -> "Settings"
                     }
                     ScreenFrame(title, { screen = "home" }) {
                         when (screen) {
@@ -152,6 +152,8 @@ fun EvRoot() {
                             "karen" -> KarenScreen()
                             "scrolls" -> ScrollsScreen()
                             "brain" -> BrainScreen()
+                            "agenda" -> AgendaScreen()
+                            "scheduled" -> ScheduledScreen()
                             "doctor" -> DoctorScreen { screen = "settings" }
                             else -> SettingsScreen()
                         }

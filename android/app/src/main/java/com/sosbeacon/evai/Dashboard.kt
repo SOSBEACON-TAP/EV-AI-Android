@@ -209,6 +209,8 @@ fun ToolsPanel(openScreen: (String) -> Unit) {
         EvButton("📞 Call", accent = red) { Ui.compose = "call" }
         EvButton("👥 Saved contacts", accent = red) { Ui.compose = "contacts" }
         EvButton("🗂 Mission Spaces", accent = red) { Ui.compose = "spaces" }
+        EvButton("🕒 Scheduled", accent = red) { openScreen("scheduled") }
+        EvButton("📅 Agenda", accent = red) { openScreen("agenda") }
         EvButton("🧠 EV Brain", accent = red) { openScreen("brain") }
         EvButton("📡 Radar", accent = red) { openScreen("radar") }
         EvButton("🎞 Scroll counter", accent = red) { openScreen("scrolls") }

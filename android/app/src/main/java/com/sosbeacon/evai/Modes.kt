@@ -282,6 +282,8 @@ fun ModeToolsPanel(openScreen: (String) -> Unit, scope: CoroutineScope) {
             "friday" -> {
                 PanelTitle("FRIDAY TOOLS")
                 EvButton("Daily briefing", accent = accent) { sendMessage("morning briefing", scope) }
+                EvButton("Agenda (Google Calendar)", accent = accent) { openScreen("agenda") }
+                EvButton("Scheduled messages", accent = accent) { openScreen("scheduled") }
                 EvButton("Add a to-do", accent = accent) { Ui.input = "add to-do: " }
                 EvButton("Set a timer", accent = accent) { Ui.input = "set a timer for " }
                 EvButton("Plan my day", accent = accent) { Ui.input = "Plan my day around these things: " }
