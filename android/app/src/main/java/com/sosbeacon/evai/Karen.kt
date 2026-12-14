@@ -220,8 +220,10 @@ fun KarenScreen() {
         if (!hasPin) {
             Section("Create a parent PIN") {
                 Text("Choose 4 to 8 digits. You will need it to change any rule.", color = note)
-                OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("New PIN") }, visualTransformation = PasswordVisualTransformation())
-                OutlinedTextField(pin2, { pin2 = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true, label = { Text("Repeat PIN") }, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("New PIN") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
+                OutlinedTextField(pin2, { pin2 = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth().padding(top = 6.dp), singleLine = true, label = { Text("Repeat PIN") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
                 Button(onClick = {
                     if (pin.length < 4) msg = "The PIN needs at least 4 digits."
                     else if (pin != pin2) msg = "The two PINs do not match."
@@ -230,7 +232,8 @@ fun KarenScreen() {
             }
         } else if (!unlocked) {
             Section("Parent PIN") {
-                OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("PIN") }, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("PIN") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
                 Button(onClick = {
                     val wait = KarenStore.lockedForSec()
                     if (wait > 0) msg = "Too many wrong tries. Wait $wait seconds."
@@ -289,7 +292,8 @@ fun KarenScreen() {
                 if (report.isNotEmpty()) Text(report, Modifier.padding(top = 8.dp))
             }
             Section("Change PIN") {
-                OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("New PIN") }, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("New PIN") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
                 Button(onClick = { if (pin.length >= 4) { KarenStore.setPin(pin); msg = "PIN changed."; pin = "" } else msg = "The PIN needs at least 4 digits." }, modifier = Modifier.padding(top = 6.dp)) { Text("Change PIN") }
             }
         }

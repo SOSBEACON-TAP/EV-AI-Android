@@ -45,9 +45,13 @@ object AppLock {
         SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(PBEKeySpec(pw.toCharArray(), salt, 100_000, 256))
             .encoded.joinToString("") { "%02x".format(it) }
 
+    /** True when the saved back-up code is digits only (set from the number pad). An older password with letters keeps the normal keyboard so nobody is locked out. */
+    val numeric: Boolean get() = sp.getBoolean("numeric", false)
+
     fun setPassword(pw: String) {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        sp.edit().putString("salt", salt.joinToString("") { "%02x".format(it) }).putString("hash", hash(pw, salt)).putInt("fails", 0).apply()
+        sp.edit().putString("salt", salt.joinToString("") { "%02x".format(it) }).putString("hash", hash(pw, salt)).putInt("fails", 0)
+            .putBoolean("numeric", pw.isNotEmpty() && pw.all { it.isDigit() }).apply()
     }
 
     fun lockedForSec(): Long = ((sp.getLong("until", 0L) - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
@@ -123,8 +127,10 @@ fun LockScreen(onUnlocked: () -> Unit) {
             Spacer(Modifier.height(16.dp))
             if (bio) OutlinedButton(onClick = { prompt() }) { Text("Unlock with face or fingerprint") }
             if (showPw && AppLock.hasPassword) {
-                OutlinedTextField(pw, { pw = it }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
-                    label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
+                OutlinedTextField(pw, { pw = if (AppLock.numeric) it.filter(Char::isDigit).take(12) else it }, Modifier.fillMaxWidth().padding(top = 12.dp), singleLine = true,
+                    label = { Text(if (AppLock.numeric) "PIN" else "Password") }, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = if (AppLock.numeric) androidx.compose.ui.text.input.KeyboardType.NumberPassword else androidx.compose.ui.text.input.KeyboardType.Password))
                 Button(onClick = {
                     val wait = AppLock.lockedForSec()
                     if (wait > 0) msg = "Too many wrong tries. Wait $wait seconds."
@@ -174,12 +180,13 @@ fun AppLockSection() {
                     .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK).build())
             }) { Text("Test it") }
         }
-        OutlinedTextField(pw, { pw = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-            label = { Text(if (AppLock.hasPassword) "New back-up password (4+ characters)" else "Back-up password (optional, 4+ characters)") },
-            visualTransformation = PasswordVisualTransformation())
+        OutlinedTextField(pw, { pw = it.filter(Char::isDigit).take(12) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
+            label = { Text(if (AppLock.hasPassword) "New back-up PIN (4+ digits)" else "Back-up PIN (optional, 4+ digits)") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
         Button(onClick = {
-            if (pw.length < 4) msg = "The password needs at least 4 characters."
-            else { AppLock.setPassword(pw); pw = ""; msg = "Password saved." }
+            if (pw.length < 4) msg = "The PIN needs at least 4 digits."
+            else { AppLock.setPassword(pw); pw = ""; msg = "PIN saved." }
         }, modifier = Modifier.padding(top = 6.dp)) { Text("Save password") }
         if (msg.isNotEmpty()) Text(msg, Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.primary)
     }
