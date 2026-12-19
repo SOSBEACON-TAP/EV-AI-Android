@@ -37,6 +37,7 @@ class WakeService : Service() {
     private var running = false
     private var wantCommand = false          // true: the next result is the command (wake phrase already heard)
     private var wakeLock: PowerManager.WakeLock? = null
+    private var keep: PowerManager.WakeLock? = null
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -51,7 +52,14 @@ class WakeService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(79, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(79, n)
         } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
-        if (!running) { running = true; main.post { listen() } }
+        if (!running) {
+            running = true
+            try {   // keep the CPU awake so listening continues with the screen off
+                val pm = getSystemService(POWER_SERVICE) as PowerManager
+                keep = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "evai:listen").also { it.setReferenceCounted(false); it.acquire() }
+            } catch (_: Exception) {}
+            main.post { listen() }
+        }
         return START_STICKY
     }
 
@@ -61,6 +69,8 @@ class WakeService : Service() {
         try { rec?.destroy() } catch (_: Exception) {}
         rec = null
         try { wakeLock?.release() } catch (_: Exception) {}
+        try { keep?.release() } catch (_: Exception) {}
+        status = "Off"
         super.onDestroy()
     }
 
@@ -71,10 +81,13 @@ class WakeService : Service() {
         if (paused) { try { rec?.destroy() } catch (_: Exception) {}; rec = null; again(1000); return }   // the in-app Mic button is using the speech service
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { again(15000); return }
         try { rec?.destroy() } catch (_: Exception) {}
-        val r = SpeechRecognizer.createSpeechRecognizer(this)
+        val r = try {
+            if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this)
+        } catch (e: Exception) { SpeechRecognizer.createSpeechRecognizer(this) }
         rec = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) {}
+            override fun onReadyForSpeech(p: Bundle?) { status = "Listening for Hey EV" }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(v: Float) {}
             override fun onBufferReceived(b: ByteArray?) {}
@@ -86,6 +99,14 @@ class WakeService : Service() {
                 handle(said)
             }
             override fun onError(error: Int) {
+                status = "Speech service said error $error (" + when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "nothing heard, normal"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "microphone permission missing"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "no internet"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "speech service busy"
+                    SpeechRecognizer.ERROR_AUDIO -> "microphone blocked by Android"
+                    else -> "other"
+                } + ")"
                 // silence and no-match are normal while waiting; back off a little on real errors (busy, network)
                 again(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 300 else 3000)
             }
@@ -93,6 +114,7 @@ class WakeService : Service() {
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
         try { r.startListening(i) } catch (e: Exception) { again(3000) }
     }
@@ -104,6 +126,7 @@ class WakeService : Service() {
             if (t.isNotEmpty()) run(t) else again()
             return
         }
+        status = "Heard: \"" + t.take(40) + "\""
         val m = WAKE.find(t)
         if (m == null) { again(); return }
         val rest = t.substring(m.range.last + 1).trim(' ', ',', '.')
@@ -137,6 +160,7 @@ class WakeService : Service() {
 
     companion object {
         @Volatile private var instance: WakeService? = null
+        @Volatile var status = "Off"
         @Volatile var paused = false
             private set
 

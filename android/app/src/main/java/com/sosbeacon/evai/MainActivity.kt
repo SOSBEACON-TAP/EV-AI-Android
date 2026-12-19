@@ -601,7 +601,12 @@ fun ComputerScreen() {
                 Spacer(Modifier.width(8.dp))
                 Text("Listen for \"Hey EV\", even when the phone is locked")
             }
-            Text("Say \"Hey EV, <command>\". Say \"Hey EV, open phone\" and EV shows the lock screen's fingerprint or PIN prompt; the phone is never unlocked by voice alone. Uses the microphone and some battery; a notification shows while it is on. EV does not identify who is speaking.",
+            if (wake) {
+                var st by remember { mutableStateOf(WakeService.status) }
+                LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); st = WakeService.status } }
+                Text("Status: $st", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.primary)
+            }
+            Text("Say \"Hey EV, <command>\". Say \"Hey EV, open phone\" and EV shows the lock screen's fingerprint or PIN prompt; the phone is never unlocked by voice alone. Uses the microphone and some battery; a notification shows while it is on. EV does not identify who is speaking. If it stops when the screen is off, press Allow background running below and set EV AI's battery use to Unrestricted.",
                 Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
         }
         Section("Make sure it always rings") {
