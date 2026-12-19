@@ -60,6 +60,7 @@ class MainActivity : FragmentActivity() {
         } else wanted += Manifest.permission.READ_EXTERNAL_STORAGE
         if (!Prefs.introDone) { askPerms.launch(wanted.toTypedArray()); Prefs.introDone = true }
         if (Prefs.listen) CallService.start(this)
+        if (Prefs.wake) WakeService.start(this)
         if (Prefs.autoUpdate && Updater.canInstall(this)) {
             Thread { try { Updater.run(applicationContext) } catch (e: Exception) { } }.also { it.isDaemon = true; it.start() }
         }
@@ -582,6 +583,25 @@ fun ComputerScreen() {
                 Text("Ring me when my computer switches off mid-task")
             }
             Text("If you give EV a task and then switch your computer off before it finishes, this phone rings like a call, over the internet. No SIM balance needed.",
+                Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+        }
+        Section("Hey EV (hands-free)") {
+            var wake by remember { mutableStateOf(Prefs.wake) }
+            val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                if (ok) { Prefs.wake = true; wake = true; WakeService.start(ctx) } else note = "Hey EV needs the microphone permission."
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(wake, {
+                    if (it) {
+                        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            Prefs.wake = true; wake = true; WakeService.start(ctx)
+                        } else askMic.launch(Manifest.permission.RECORD_AUDIO)
+                    } else { Prefs.wake = false; wake = false; WakeService.stop(ctx) }
+                })
+                Spacer(Modifier.width(8.dp))
+                Text("Listen for \"Hey EV\", even when the phone is locked")
+            }
+            Text("Say \"Hey EV, <command>\". Say \"Hey EV, open phone\" and EV shows the lock screen's fingerprint or PIN prompt; the phone is never unlocked by voice alone. Uses the microphone and some battery; a notification shows while it is on. EV does not identify who is speaking.",
                 Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
         }
         Section("Make sure it always rings") {
