@@ -48,6 +48,7 @@ object Prefs {
     var server by StrPref("alert_server", "https://ntfy.sh")
     var computeKey by StrPref("compute_key", "")
     var listen by BoolPref("listen", true)
+    var wake by BoolPref("wake_word", false)
     var lastSeen by LongPref("last_seen", 0L)
     var jarvis by BoolPref("jarvis", false)
     var askSaveChat by BoolPref("ask_save_chat", true)

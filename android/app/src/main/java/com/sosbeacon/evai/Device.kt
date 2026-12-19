@@ -294,6 +294,7 @@ class BootReceiver : BroadcastReceiver() {
         Reminders.restoreAll(context)
         SendLater.restoreAll(context)
         if (Prefs.listen) CallService.start(context)
+        if (Prefs.wake) WakeService.start(context)
         if (KarenStore.enabled) KarenStore.startService(context)
     }
 }
