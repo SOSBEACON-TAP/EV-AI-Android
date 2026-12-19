@@ -17,6 +17,7 @@ object VoiceInput {
 
     fun start(ctx: Context, onPartial: (String) -> Unit, onResult: (String) -> Unit, onError: (String) -> Unit) {
         stop()
+        WakeService.pause(true)
         val app = ctx.applicationContext
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { onError("Voice input isn't available on this phone."); return }
         val r = SpeechRecognizer.createSpeechRecognizer(app)
@@ -54,7 +55,7 @@ object VoiceInput {
         try { r.startListening(intent) } catch (e: Exception) { finish(); onError("Voice input couldn't start.") }
     }
 
-    private fun finish() { try { rec?.destroy() } catch (_: Exception) {}; rec = null }
+    private fun finish() { try { rec?.destroy() } catch (_: Exception) {}; rec = null; WakeService.pause(false) }
 
     /** Stops listening; the words heard so far are still delivered as a result. */
     fun stop() { try { rec?.stopListening() } catch (_: Exception) {} }

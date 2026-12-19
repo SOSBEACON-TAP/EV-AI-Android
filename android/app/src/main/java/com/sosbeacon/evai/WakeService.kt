@@ -41,6 +41,7 @@ class WakeService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        instance = this
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("evai_wake", "EV is listening for Hey EV", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 11, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -55,6 +56,7 @@ class WakeService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         running = false
         try { rec?.destroy() } catch (_: Exception) {}
         rec = null
@@ -66,6 +68,7 @@ class WakeService : Service() {
 
     private fun listen() {
         if (!running) return
+        if (paused) { try { rec?.destroy() } catch (_: Exception) {}; rec = null; again(1000); return }   // the in-app Mic button is using the speech service
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { again(15000); return }
         try { rec?.destroy() } catch (_: Exception) {}
         val r = SpeechRecognizer.createSpeechRecognizer(this)
@@ -133,6 +136,16 @@ class WakeService : Service() {
     }
 
     companion object {
+        @Volatile private var instance: WakeService? = null
+        @Volatile var paused = false
+            private set
+
+        /** The in-app Mic button needs the speech service: stop Hey EV's listening until it is done. */
+        fun pause(on: Boolean) {
+            paused = on
+            if (on) instance?.let { w -> w.main.post { try { w.rec?.cancel() } catch (_: Exception) {} } }
+        }
+
         private val WAKE = Regex("\\bhey[, ]+(e\\.? ?v\\.?|evie|eve|ev)\\b", RegexOption.IGNORE_CASE)
         fun start(c: Context) { try { c.startForegroundService(Intent(c, WakeService::class.java)) } catch (_: Exception) {} }
         fun stop(c: Context) { c.stopService(Intent(c, WakeService::class.java)) }
