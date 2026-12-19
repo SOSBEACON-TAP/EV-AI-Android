@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -69,19 +70,36 @@ object ShortsCounter {
         else -> null
     }
 
-    /** Called for every accessibility event. A swipe is a vertical scroll inside the short-video pager. */
+    @Volatile var debug = "No scroll seen yet from YouTube, Instagram or TikTok."
+
+    private val PAGER = Regex("reel|short|clip|pager|video_feed|feed_viewpager", RegexOption.IGNORE_CASE)
+
+    /** True when the open screen is a short-video feed (the scroll event itself often carries no useful id). */
+    private fun inShortFeed(root: AccessibilityNodeInfo?, depth: Int = 0, budget: IntArray = intArrayOf(300)): Boolean {
+        if (root == null || depth > 12 || budget[0]-- <= 0) return false
+        if (PAGER.containsMatchIn(root.viewIdResourceName ?: "")) return true
+        for (i in 0 until root.childCount) if (inShortFeed(root.getChild(i), depth + 1, budget)) return true
+        return false
+    }
+
+    /** Called for every accessibility event. A swipe is a vertical scroll or page change inside the short-video pager. */
     fun onEvent(c: Context, e: AccessibilityEvent) {
         if (!ScrollStore.enabled || e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
         val app = appFor(e.packageName?.toString() ?: return) ?: return
-        if (e.scrollDeltaY == 0 && e.scrollY == 0) return                      // sideways or no real scroll
-        if (app != "TikTok") {                                                // the other two apps also scroll normal feeds
-            val id = (e.source?.viewIdResourceName ?: "") + " " + (e.className ?: "")
-            if (!Regex("reel|short|clip|pager", RegexOption.IGNORE_CASE).containsMatchIn(id)) return
+        val pageChange = e.fromIndex >= 0 && e.toIndex >= 0 && e.fromIndex != e.toIndex
+        val vertical = e.scrollDeltaY != 0 || (e.scrollDeltaX == 0 && e.scrollY != 0) || pageChange
+        val idText = (e.source?.viewIdResourceName ?: "") + " " + (e.className ?: "")
+        debug = "$app: scroll dy=${e.scrollDeltaY} dx=${e.scrollDeltaX} y=${e.scrollY} from=${e.fromIndex} to=${e.toIndex} id=$idText"
+        if (!vertical) return                                                 // sideways scroll or nothing moved
+        if (app != "TikTok" && !PAGER.containsMatchIn(idText)) {              // other apps also scroll normal feeds
+            val root = try { e.source?.window?.root } catch (x: Exception) { null }
+            if (!inShortFeed(root ?: (EvAccess.instance?.rootInActiveWindow))) return
         }
         val now = System.currentTimeMillis()
-        if (now - last < 700) return                                          // one swipe makes several events
+        if (now - last < 600) return                                          // one swipe makes several events
         last = now
         val total = ScrollStore.add(app)
+        debug += "  -> counted ($total)"
         if (total % 25 == 0) {
             val msg = "You have scrolled $total short videos today."
             handler.post { Toast.makeText(c, msg, Toast.LENGTH_LONG).show(); if (Prefs.speak) Voice.speak(msg) }
@@ -113,6 +131,9 @@ fun ScrollsScreen() {
                 Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, modifier = Modifier.padding(top = 6.dp)) { Text("Open Accessibility settings") }
             }
             OutlinedButton(onClick = { tick++ }, modifier = Modifier.padding(top = 6.dp)) { Text("Refresh") }
+        }
+        Section("What EV last saw") {
+            key(tick) { Text(ShortsCounter.debug, fontSize = 11.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)) }
         }
         Section("Last 7 days") {
             key(tick) { for (d in 0..6) {
