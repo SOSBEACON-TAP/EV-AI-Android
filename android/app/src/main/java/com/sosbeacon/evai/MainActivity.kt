@@ -37,6 +37,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -307,18 +310,79 @@ fun InsightsScreen() {
             }
         }
         OutlinedButton(onClick = { tick++ }) { Text("Refresh") }
+        LaptopUsage(tick)
+    }
+}
+
+@Composable
+fun LaptopUsage(tick: Int) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ink = MaterialTheme.colorScheme.onBackground
+    var state by remember { mutableStateOf<Pair<Long, List<DayUsage>>?>(null) }
+    var status by remember { mutableStateOf("Asking your laptop…") }
+    LaunchedEffect(tick) {
+        status = "Asking your laptop…"
+        val got = withContext(Dispatchers.IO) {
+            UsageSync.push(ctx, UsageSync.build(ctx))
+            UsageSync.pull()
+        }
+        state = got
+        status = if (got == null) "No laptop summary yet. Connect your laptop (Settings, Connected device) and keep EV AI running on it, then press Refresh." else ""
+    }
+    Spacer(Modifier.height(18.dp))
+    Section("Laptop") {
+        val st = state
+        if (st == null) {
+            Text(status, color = ink.copy(alpha = 0.7f))
+        } else {
+            val days = st.second
+            val when_ = SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(st.first * 1000))
+            Text("Laptop summary from $when_", color = ink.copy(alpha = 0.6f), modifier = Modifier.padding(bottom = 6.dp))
+            val today = days.lastOrNull()
+            Text("Today · ${Usage.fmt(today?.totalMs ?: 0L)}", color = ink, modifier = Modifier.padding(bottom = 4.dp))
+            LaptopBars(today?.apps ?: emptyList())
+            val week = days.flatMap { it.apps }.groupBy({ it.first }, { it.second }).map { it.key to it.value.sum() }.sortedByDescending { it.second }
+            Text("Last 7 days · ${Usage.fmt(days.sumOf { it.totalMs })}", color = ink, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            LaptopBars(week.take(8))
+            val max = (days.maxOfOrNull { it.totalMs } ?: 1L).coerceAtLeast(1L)
+            Row(Modifier.fillMaxWidth().height(90.dp).padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+                days.forEach { d ->
+                    Box(Modifier.weight(1f).fillMaxHeight((d.totalMs.toFloat() / max).coerceIn(0.03f, 1f)).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LaptopBars(l: List<Pair<String, Long>>) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    if (l.isEmpty()) { Text("Nothing recorded yet.", color = ink); return }
+    val max = l.maxOf { it.second }.coerceAtLeast(1L).toFloat()
+    l.forEach { (name, ms) ->
+        Column(Modifier.padding(bottom = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(name, color = ink, modifier = Modifier.weight(1f)); Text(Usage.fmt(ms), color = ink)
+            }
+            Box(Modifier.fillMaxWidth().height(6.dp).background(ink.copy(alpha = 0.15f), RoundedCornerShape(3.dp))) {
+                Box(Modifier.fillMaxWidth(ms / max).fillMaxHeight().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
+            }
+        }
     }
 }
 
 @Composable
 fun UsageBars(l: List<Pair<String, Long>>) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    if (l.isEmpty()) { Text("Nothing recorded yet."); return }
+    if (l.isEmpty()) { Text("Nothing recorded yet.", color = MaterialTheme.colorScheme.onBackground); return }
     val max = l.first().second.toFloat()
     l.forEach { (pkg, ms) ->
         Column(Modifier.padding(bottom = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(Usage.label(ctx, pkg)); Text(Usage.fmt(ms)) }
-            Box(Modifier.fillMaxWidth().height(6.dp).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(3.dp))) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(Usage.label(ctx, pkg), color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                Text(Usage.fmt(ms), color = MaterialTheme.colorScheme.onBackground)
+            }
+            Box(Modifier.fillMaxWidth().height(6.dp).background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.15f), RoundedCornerShape(3.dp))) {
                 Box(Modifier.fillMaxWidth(ms / max).fillMaxHeight().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp)))
             }
         }
