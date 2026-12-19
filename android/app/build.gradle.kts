@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1000
-        versionName = "1.0.10"
+        versionName = "1.0.11"
     }
     signingConfigs {
         getByName("debug") {

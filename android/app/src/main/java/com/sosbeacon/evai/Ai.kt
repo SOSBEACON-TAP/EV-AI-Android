@@ -121,7 +121,11 @@ object Ai {
         return base.trimEnd('/') + "/chat/completions"
     }
 
-    private fun model(): String = Prefs.model.ifBlank { MODELS[Prefs.provider] ?: "" }
+    /** The model to use: what is typed in Settings, unless it is empty or just a provider name such as "openai" (not a model), then the provider's default. */
+    private fun model(): String {
+        val typed = Prefs.model.trim()
+        return if (typed.isBlank() || typed.lowercase() in BASES.keys) (MODELS[Prefs.provider] ?: "") else typed
+    }
 
     private fun post(body: JSONObject): JSONObject {
         val c = URL(endpoint()).openConnection() as HttpURLConnection
