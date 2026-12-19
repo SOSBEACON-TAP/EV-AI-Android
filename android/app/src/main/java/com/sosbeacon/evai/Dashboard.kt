@@ -266,7 +266,7 @@ fun ChatPanel(modifier: Modifier, scope: CoroutineScope) {
     fun beginListening() {
         listening = true
         Ui.coreState = CoreState.LISTENING
-        Voice.start(ctx,
+        VoiceInput.start(ctx,
             onPartial = { input = it },
             onResult = { said ->
                 listening = false; input = ""
@@ -280,7 +280,7 @@ fun ChatPanel(modifier: Modifier, scope: CoroutineScope) {
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) beginListening() else Ui.messages.add(Ui.Msg(false, "Voice input needs the microphone permission. You can allow it in the phone's app settings."))
     }
-    DisposableEffect(Unit) { onDispose { Voice.cancel() } }
+    DisposableEffect(Unit) { onDispose { VoiceInput.cancel() } }
     LaunchedEffect(Ui.messages.size) { if (Ui.messages.isNotEmpty()) list.animateScrollToItem(Ui.messages.size - 1) }
     LaunchedEffect(Ui.input) { if (Ui.input.isNotEmpty()) { input = Ui.input; Ui.input = "" } }
     val accent = rightAccent()
@@ -314,7 +314,7 @@ fun ChatPanel(modifier: Modifier, scope: CoroutineScope) {
             Spacer(Modifier.width(6.dp))
             EvButton(if (listening) "Stop" else "Mic", Modifier.width(58.dp)) {
                 if (listening) {
-                    Voice.stop()                                  // delivers what was heard so far
+                    VoiceInput.stop()                                  // delivers what was heard so far
                 } else if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO)
                     == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     beginListening()
