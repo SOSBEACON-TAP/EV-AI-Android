@@ -144,7 +144,25 @@ object IncomingCall {
         try { nm.notify(901, n) } catch (e: SecurityException) { }
     }
 
+    /** A plain message from the computer ("MSG:text"): an ordinary notification, no ringing and no call screen. */
+    private fun showMessage(c: Context, text: String) {
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("evai_msg", "Messages from your computer", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(c, 9, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(c, "evai_msg")
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle("Message from your computer")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        try { nm.notify(902, n) } catch (e: SecurityException) { }
+    }
+
     fun show(c: Context, rawMessage: String) {
+        if (rawMessage.startsWith("MSG:")) { showMessage(c, rawMessage.removePrefix("MSG:").take(300)); return }
         if (rawMessage.startsWith("CALL:")) { showDial(c, rawMessage.removePrefix("CALL:")); return }
         val loud = rawMessage.startsWith("FIND:")
         val message = rawMessage.removePrefix("FIND:")
