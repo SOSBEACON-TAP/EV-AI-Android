@@ -2,7 +2,6 @@ package com.sosbeacon.evai
 
 import android.content.Context
 import android.content.Intent
-import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -262,10 +261,26 @@ fun CorePanel(modifier: Modifier, scope: CoroutineScope) {
 fun ChatPanel(modifier: Modifier, scope: CoroutineScope) {
     var input by remember { mutableStateOf("") }
     val list = rememberLazyListState()
-    val mic = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        val said = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (!said.isNullOrBlank()) sendMessage(said, scope) else Ui.coreState = CoreState.IDLE
+    val ctx = LocalContext.current
+    var listening by remember { mutableStateOf(false) }
+    fun beginListening() {
+        listening = true
+        Ui.coreState = CoreState.LISTENING
+        Voice.start(ctx,
+            onPartial = { input = it },
+            onResult = { said ->
+                listening = false; input = ""
+                if (said.isNotBlank()) sendMessage(said, scope) else Ui.coreState = CoreState.IDLE
+            },
+            onError = { msg ->
+                listening = false; Ui.coreState = CoreState.IDLE
+                Ui.messages.add(Ui.Msg(false, msg))
+            })
     }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) beginListening() else Ui.messages.add(Ui.Msg(false, "Voice input needs the microphone permission. You can allow it in the phone's app settings."))
+    }
+    DisposableEffect(Unit) { onDispose { Voice.cancel() } }
     LaunchedEffect(Ui.messages.size) { if (Ui.messages.isNotEmpty()) list.animateScrollToItem(Ui.messages.size - 1) }
     LaunchedEffect(Ui.input) { if (Ui.input.isNotEmpty()) { input = Ui.input; Ui.input = "" } }
     val accent = rightAccent()
@@ -297,14 +312,14 @@ fun ChatPanel(modifier: Modifier, scope: CoroutineScope) {
                     focusedBorderColor = accent, unfocusedBorderColor = Color(0x555A96DC), cursorColor = accent),
             )
             Spacer(Modifier.width(6.dp))
-            EvButton("Mic", Modifier.width(58.dp)) {
-                try {
-                    Ui.coreState = CoreState.LISTENING
-                    mic.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
-                } catch (e: Exception) {
-                    Ui.coreState = CoreState.IDLE
-                    Ui.messages.add(Ui.Msg(false, "Voice input isn't available on this phone."))
+            EvButton(if (listening) "Stop" else "Mic", Modifier.width(58.dp)) {
+                if (listening) {
+                    Voice.stop()                                  // delivers what was heard so far
+                } else if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    beginListening()
+                } else {
+                    micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
                 }
             }
             Spacer(Modifier.width(6.dp))
