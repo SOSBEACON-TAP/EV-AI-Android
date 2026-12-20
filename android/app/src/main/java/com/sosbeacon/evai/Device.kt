@@ -294,7 +294,7 @@ class BootReceiver : BroadcastReceiver() {
         Reminders.restoreAll(context)
         SendLater.restoreAll(context)
         if (Prefs.listen) CallService.start(context)
-        if (Prefs.wake) WakeService.start(context)
+        if (Prefs.wake) { if (Build.VERSION.SDK_INT >= 34) WakeService.postOff(context) else WakeService.start(context) }   // Android 14 blocks a microphone service at boot
         if (KarenStore.enabled) KarenStore.startService(context)
     }
 }

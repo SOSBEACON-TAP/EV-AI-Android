@@ -66,6 +66,12 @@ class MainActivity : FragmentActivity() {
         }
         setContent { EvRoot() }
     }
+
+    override fun onStart() {
+        super.onStart()
+        // opening the app is the one moment Android lets a microphone service start: bring "Hey EV" back if it was switched on
+        if (Prefs.wake && !WakeService.running) WakeService.start(this)
+    }
 }
 
 @Composable
@@ -496,6 +502,7 @@ fun SettingsScreen() {
             }
             OutlinedButton(onClick = { Voice.speak("Hi, this is how I sound in ${Personality.ALL[Personality.current()]?.first} mode.") }) { Text("Preview voice") }
         }
+        VoiceSettingsSection()
         Section("Behaviour") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(confirm, { confirm = it; Prefs.confirmSend = it }); Spacer(Modifier.width(8.dp))
@@ -586,28 +593,7 @@ fun ComputerScreen() {
                 Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
         }
         Section("Hey EV (hands-free)") {
-            var wake by remember { mutableStateOf(Prefs.wake) }
-            val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-                if (ok) { Prefs.wake = true; wake = true; WakeService.start(ctx) } else note = "Hey EV needs the microphone permission."
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(wake, {
-                    if (it) {
-                        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                            Prefs.wake = true; wake = true; WakeService.start(ctx)
-                        } else askMic.launch(Manifest.permission.RECORD_AUDIO)
-                    } else { Prefs.wake = false; wake = false; WakeService.stop(ctx) }
-                })
-                Spacer(Modifier.width(8.dp))
-                Text("Listen for \"Hey EV\", even when the phone is locked")
-            }
-            if (wake) {
-                var st by remember { mutableStateOf(WakeService.status) }
-                LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); st = WakeService.status } }
-                Text("Status: $st", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.primary)
-            }
-            Text("Say \"Hey EV, <command>\". Say \"Hey EV, open phone\" and EV shows the lock screen's fingerprint or PIN prompt; the phone is never unlocked by voice alone. Uses the microphone and some battery; a notification shows while it is on. EV does not identify who is speaking. If it stops when the screen is off, press Allow background running below and set EV AI's battery use to Unrestricted.",
-                Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+            Text("Hey EV, the voice lock and the listening options are now in Settings, under Voice.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
         }
         Section("Make sure it always rings") {
             Button(onClick = {

@@ -12,7 +12,8 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1000
-        versionName = "1.0.17"
+        versionName = "1.0.18"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
         getByName("debug") {
@@ -45,4 +46,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")      // offline speech engine for "Hey EV"
+    implementation("com.alphacephei:vosk-android:0.3.75")
 }

@@ -49,6 +49,11 @@ object Prefs {
     var computeKey by StrPref("compute_key", "")
     var listen by BoolPref("listen", true)
     var wake by BoolPref("wake_word", false)
+    var wakeEngine by StrPref("wake_engine", "phone")          // phone = the phone's speech service, offline = on-phone model
+    var listenWhen by StrPref("listen_when", "always")         // always | screen | charging
+    var voiceLock by BoolPref("voice_lock", false)             // only obey enrolled voices
+    var voiceSens by IntPref("voice_sens", 1)                  // 0 strict, 1 balanced, 2 relaxed
+    var voiceprints by StrPref("voiceprints", "[]")            // enrolled voices, stored on this phone only
     var lastSeen by LongPref("last_seen", 0L)
     var jarvis by BoolPref("jarvis", false)
     var askSaveChat by BoolPref("ask_save_chat", true)

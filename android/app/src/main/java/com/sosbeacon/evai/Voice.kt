@@ -47,4 +47,6 @@ object Voice {
     }
 
     fun stop() { tts?.stop() }
+
+    fun speaking(): Boolean = try { tts?.isSpeaking == true } catch (e: Exception) { false }
 }

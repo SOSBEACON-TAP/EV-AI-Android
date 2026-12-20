@@ -9,13 +9,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.ToneGenerator
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -23,21 +31,28 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import org.vosk.Recognizer
 import java.util.Locale
 
 /**
- * "Hey EV" hands-free listening. A foreground service keeps the phone's speech service listening (also with the screen
- * locked). When it hears the wake phrase it takes the command after it (or listens once more) and runs it like a typed one.
- * "open phone" / "unlock" asks Android to show the lock screen's own fingerprint or PIN prompt: the phone is never unlocked by voice alone.
+ * "Hey EV" hands-free listening. A foreground service listens (also with the screen locked); when it hears the wake phrase it takes the
+ * command after it and runs it like a typed one. Two engines:
+ *  - phone: the phone's own speech service in a loop (works everywhere, needs no download);
+ *  - offline: a small speech model on the phone. While waiting, nothing leaves the phone and nothing is recorded or kept. It also gives EV the
+ *    audio it needs to check whose voice it is (Settings, Recognise my voice).
+ * "open phone" / "unlock" shows the lock screen's own fingerprint or PIN prompt: the phone is never unlocked by voice alone.
  */
 class WakeService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var rec: SpeechRecognizer? = null
     private var running = false
-    private var wantCommand = false          // true: the next result is the command (wake phrase already heard)
+    private var wantCommand = false          // phone engine: the next result is the command (wake phrase already heard)
     private var wakeLock: PowerManager.WakeLock? = null
     private var keep: PowerManager.WakeLock? = null
+    @Volatile private var gen = 0            // bumps when the engine changes, so an old engine stops itself
+    @Volatile private var mutedUntil = 0L
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -47,18 +62,24 @@ class WakeService : Service() {
         nm.createNotificationChannel(NotificationChannel("evai_wake", "EV is listening for Hey EV", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 11, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, "evai_wake").setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("EV AI is listening for \"Hey EV\"").setContentText("Turn this off in the Computer screen.")
+            .setContentTitle("EV AI is listening for \"Hey EV\"")
+            .setContentText(if (engine() == "offline") "On this phone only. Turn it off in Settings." else "Using the phone's speech service. Turn it off in Settings.")
             .setOngoing(true).setContentIntent(open).build()
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(79, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(79, n)
-        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+        } catch (e: Exception) {
+            // Android 14+ does not let a microphone service start from the background (after a restart or reboot)
+            status = "Off: Android blocked the microphone from the background"
+            postOff(this)
+            stopSelf(); return START_NOT_STICKY
+        }
         if (!running) {
             running = true
             try {   // keep the CPU awake so listening continues with the screen off
                 val pm = getSystemService(POWER_SERVICE) as PowerManager
                 keep = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "evai:listen").also { it.setReferenceCounted(false); it.acquire() }
             } catch (_: Exception) {}
-            main.post { listen() }
+            startEngine()
         }
         return START_STICKY
     }
@@ -66,6 +87,7 @@ class WakeService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         running = false
+        gen++
         try { rec?.destroy() } catch (_: Exception) {}
         rec = null
         try { wakeLock?.release() } catch (_: Exception) {}
@@ -74,12 +96,137 @@ class WakeService : Service() {
         super.onDestroy()
     }
 
-    private fun again(delay: Long = 400) { if (running) main.postDelayed({ listen() }, delay) }
+    private fun engine(): String = if (Prefs.wakeEngine == "offline" && VoskModelStore.ready(this)) "offline" else "phone"
 
-    private fun listen() {
-        if (!running) return
-        if (paused) { try { rec?.destroy() } catch (_: Exception) {}; rec = null; again(1000); return }   // the in-app Mic button is using the speech service
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { again(15000); return }
+    private fun startEngine() {
+        val g = ++gen
+        try { rec?.destroy() } catch (_: Exception) {}
+        rec = null
+        if (engine() == "offline") Thread { offlineLoop(g) }.also { it.name = "evai-offline"; it.isDaemon = true; it.start() }
+        else main.post { listen(g) }
+    }
+
+    /** Why listening is paused right now, or null when it should listen. */
+    private fun block(): String? {
+        if (paused) return "Paused while you use the Mic button or add a voice"
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        return when (Prefs.listenWhen) {
+            "screen" -> if (pm.isInteractive) null else "Paused: the screen is off (you chose screen on only)"
+            "charging" -> if (charging()) null else "Paused: not charging (you chose charging only)"
+            else -> null
+        }
+    }
+
+    private fun charging(): Boolean {
+        val i = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+        val s = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        return s == BatteryManager.BATTERY_STATUS_CHARGING || s == BatteryManager.BATTERY_STATUS_FULL
+    }
+
+    // ------------------------------------------------------------------ offline engine
+    private fun offlineLoop(myGen: Int) {
+        var wakeRec: Recognizer? = null
+        var cmdRec: Recognizer? = null
+        var ar: AudioRecord? = null
+        try {
+            status = "Loading the offline voice model…"
+            val model = VoskModelStore.model(this)
+            if (model == null) {
+                status = "The offline model could not load (low memory?). Using the phone's speech service."
+                Prefs.wakeEngine = "phone"
+                main.post { if (gen == myGen) startEngine() }
+                return
+            }
+            wakeRec = Recognizer(model, 16000f, GRAMMAR)
+            val ring = PcmRing(16000 * 3)
+            val cmdPcm = ShortArray(16000 * 12)
+            var cmdLen = 0
+            var wakePcm = ShortArray(0)
+            var state = 0                                   // 0 waiting for Hey EV, 1 taking the command
+            var cmdStart = 0L
+            var speechSeen = false
+            val buf = ShortArray(1600)
+            while (running && gen == myGen) {
+                val why = block()
+                if (why != null) {
+                    if (ar != null) { stopAr(ar); ar = null; state = 0 }
+                    status = why
+                    Thread.sleep(1200); continue
+                }
+                if (ar == null) {
+                    val a = openAr()
+                    if (a == null) { status = "Microphone not available (another app may be using it)"; Thread.sleep(2500); continue }
+                    ar = a; wakeRec.reset(); state = 0
+                    status = "Listening for Hey EV (offline)"
+                }
+                val n = ar.read(buf, 0, buf.size)
+                if (n <= 0) { status = "Microphone stopped (code $n)"; stopAr(ar); ar = null; Thread.sleep(1500); continue }
+                val now = SystemClock.elapsedRealtime()
+                ring.write(buf, n)
+                if (Voice.speaking()) mutedUntil = now + 600     // do not listen to EV's own voice
+                if (now < mutedUntil) continue
+                if (state == 0) {
+                    val hit = if (wakeRec.acceptWaveForm(buf, n)) isWake(text(wakeRec.result)) else isWake(partial(wakeRec.partialResult))
+                    if (hit) {
+                        wakePcm = ring.snapshot()
+                        wakeRec.reset()
+                        cmdRec?.close(); cmdRec = Recognizer(model, 16000f)
+                        cmdLen = 0; speechSeen = false; cmdStart = now; state = 1
+                        status = "Heard Hey EV. Listening for your command…"
+                        beep(); mutedUntil = SystemClock.elapsedRealtime() + 350
+                    }
+                } else {
+                    val rc = cmdRec!!
+                    val room = minOf(n, cmdPcm.size - cmdLen)
+                    if (room > 0) { System.arraycopy(buf, 0, cmdPcm, cmdLen, room); cmdLen += room }
+                    val endpoint = rc.acceptWaveForm(buf, n)
+                    if (!endpoint && partial(rc.partialResult).isNotEmpty()) speechSeen = true
+                    val timedOut = now - cmdStart > 10000 || (!speechSeen && now - cmdStart > 6000)
+                    if (endpoint || timedOut) {
+                        val said = text(if (endpoint) rc.result else rc.finalResult)
+                        val audio = wakePcm + cmdPcm.copyOf(cmdLen)
+                        state = 0; wakeRec.reset(); rc.close(); cmdRec = null
+                        if (said.isBlank()) status = "Heard Hey EV, then nothing. Listening for Hey EV (offline)"
+                        else main.post { accept(said, audio) }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            status = "Offline listening stopped: ${t.javaClass.simpleName}. Using the phone's speech service."
+            Prefs.wakeEngine = "phone"
+            main.post { if (running && gen == myGen) startEngine() }
+        } finally {
+            try { ar?.let { stopAr(it) } } catch (_: Exception) {}
+            try { wakeRec?.close() } catch (_: Exception) {}
+            try { cmdRec?.close() } catch (_: Exception) {}
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun openAr(): AudioRecord? {
+        val min = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (min <= 0) return null
+        return try {
+            val a = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 16000 * 2))
+            if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); null } else { a.startRecording(); a }
+        } catch (e: Exception) { null }
+    }
+
+    private fun stopAr(a: AudioRecord) { try { a.stop() } catch (_: Exception) {}; try { a.release() } catch (_: Exception) {} }
+    private fun text(json: String): String = try { JSONObject(json).optString("text").trim() } catch (e: Exception) { "" }
+    private fun partial(json: String): String = try { JSONObject(json).optString("partial").trim() } catch (e: Exception) { "" }
+    private fun isWake(t: String) = t in WAKE_PHRASES
+    private fun beep() { try { ToneGenerator(AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (_: Exception) {} }
+
+    // ------------------------------------------------------------------ phone speech-service engine
+    private fun again(g: Int, delay: Long = 400) { if (running && gen == g) main.postDelayed({ listen(g) }, delay) }
+
+    private fun listen(g: Int) {
+        if (!running || gen != g) return
+        val why = block()
+        if (why != null) { try { rec?.destroy() } catch (_: Exception) {}; rec = null; status = why; again(g, 1500); return }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { status = "This phone has no speech service"; again(g, 15000); return }
         try { rec?.destroy() } catch (_: Exception) {}
         val r = try {
             if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
@@ -96,7 +243,7 @@ class WakeService : Service() {
             override fun onPartialResults(p: Bundle?) {}
             override fun onResults(res: Bundle?) {
                 val said = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                handle(said)
+                handle(g, said)
             }
             override fun onError(error: Int) {
                 status = "Speech service said error $error (" + when (error) {
@@ -108,7 +255,7 @@ class WakeService : Service() {
                     else -> "other"
                 } + ")"
                 // silence and no-match are normal while waiting; back off a little on real errors (busy, network)
-                again(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 300 else 3000)
+                again(g, if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 300 else 3000)
             }
         })
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -116,21 +263,51 @@ class WakeService : Service() {
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-        try { r.startListening(i) } catch (e: Exception) { again(3000) }
+        try { r.startListening(i) } catch (e: Exception) { again(g, 3000) }
     }
 
-    private fun handle(said: String) {
+    private fun handle(g: Int, said: String) {
         val t = said.trim()
         if (wantCommand) {
             wantCommand = false
-            if (t.isNotEmpty()) run(t) else again()
+            if (t.isNotEmpty()) accept(t, null) else again(g)
             return
         }
         status = "Heard: \"" + t.take(40) + "\""
         val m = WAKE.find(t)
-        if (m == null) { again(); return }
+        if (m == null) { again(g); return }
         val rest = t.substring(m.range.last + 1).trim(' ', ',', '.')
-        if (rest.isNotEmpty()) run(rest) else { wantCommand = true; Voice.speakNow("Yes?"); again(700) }
+        if (rest.isNotEmpty()) accept(rest, null) else { wantCommand = true; Voice.speakNow("Yes?"); again(g, 700) }
+    }
+
+    // ------------------------------------------------------------------ running a command
+    /** A command was heard. [audio] is what was recorded (offline engine only); with Recognise my voice on, it must match an enrolled voice. */
+    private fun accept(cmd: String, audio: ShortArray?) {
+        if (Prefs.voiceLock && VoicePrint.profiles().isNotEmpty()) {
+            if (audio == null) {
+                status = "Recognise my voice needs the offline engine. Ignored: \"${cmd.take(30)}\""
+                Voice.speakNow("Voice check needs the offline engine. Turn it on in Settings.")
+                again(gen); return
+            }
+            val v = VoicePrint.verify(audio)
+            if (!v.enough) {
+                status = "Not enough clear speech to check your voice. Ignored: \"${cmd.take(30)}\""
+                Voice.speakNow("I couldn't hear you clearly enough to check your voice. Try again a bit louder.")
+                afterReply(2500); return
+            }
+            if (!v.ok) {
+                status = "Voice not recognised (score %.1f, needs %.1f or less). Ignored: \"%s\"".format(Locale.US, v.score, v.limit, cmd.take(30))
+                Voice.speakNow("Sorry, I only listen to " + VoicePrint.profiles().joinToString(" and ") { it.name } + ".")
+                afterReply(2500); return
+            }
+            status = "Voice recognised: ${v.who}"
+        }
+        run(cmd)
+    }
+
+    private fun afterReply(delayMs: Long) {
+        mutedUntil = SystemClock.elapsedRealtime() + delayMs
+        again(gen, delayMs)
     }
 
     private fun wake() {
@@ -146,15 +323,14 @@ class WakeService : Service() {
         if (Regex("^(open|unlock|wake)( my)?( the)? (phone|screen)\\b").containsMatchIn(low) || low == "unlock") {
             startActivity(Intent(this, UnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             Voice.speakNow("Unlock with your fingerprint or PIN.")
-            again(2500)
+            afterReply(2500)
             return
         }
         scope.launch {
             val reply = try { Ai.chat(cmd) { } } catch (e: Exception) { "Sorry, that didn't work." }
             Ui.messages.add(Ui.Msg(true, cmd)); Ui.messages.add(Ui.Msg(false, reply))
             Voice.speakNow(reply)
-            kotlinx.coroutines.delay((reply.length * 55L).coerceIn(1200L, 7000L))
-            again(200)
+            afterReply((reply.length * 55L).coerceIn(1200L, 7000L))
         }
     }
 
@@ -164,15 +340,37 @@ class WakeService : Service() {
         @Volatile var paused = false
             private set
 
-        /** The in-app Mic button needs the speech service: stop Hey EV's listening until it is done. */
+        val running: Boolean get() = instance != null
+
+        /** The in-app Mic button, or adding a voice, needs the microphone: stop Hey EV's listening until it is done. */
         fun pause(on: Boolean) {
             paused = on
             if (on) instance?.let { w -> w.main.post { try { w.rec?.cancel() } catch (_: Exception) {} } }
         }
 
+        /** The engine, listening rule or voice model changed: restart listening with the new choice. */
+        fun reload() { instance?.let { w -> w.main.post { if (w.running) w.startEngine() } } }
+
         private val WAKE = Regex("\\bhey[, ]+(e\\.? ?v\\.?|evie|eve|ev)\\b", RegexOption.IGNORE_CASE)
+        private val WAKE_PHRASES = setOf("hey e v", "hey ev", "hey eve", "hey evie")
+        private const val GRAMMAR = "[\"hey e v\", \"hey ev\", \"hey eve\", \"hey evie\", \"[unk]\"]"
+
         fun start(c: Context) { try { c.startForegroundService(Intent(c, WakeService::class.java)) } catch (_: Exception) {} }
         fun stop(c: Context) { c.stopService(Intent(c, WakeService::class.java)) }
+
+        /** Android will not start a microphone service from the background: ask the user to tap to turn Hey EV back on. */
+        fun postOff(c: Context) {
+            try {
+                val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.createNotificationChannel(NotificationChannel("evai_wake_off", "Hey EV needs a tap", NotificationManager.IMPORTANCE_DEFAULT))
+                val open = PendingIntent.getActivity(c, 12, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                nm.notify(903, Notification.Builder(c, "evai_wake_off").setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setContentTitle("Hey EV is off")
+                    .setContentText("Android stopped it. Tap to turn it back on.")
+                    .setAutoCancel(true).setContentIntent(open).build())
+            } catch (_: SecurityException) {}
+        }
     }
 }
 
