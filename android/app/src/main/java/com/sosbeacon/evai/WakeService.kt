@@ -138,7 +138,7 @@ class WakeService : Service() {
                 return
             }
             wakeRec = Recognizer(model, 16000f, GRAMMAR)
-            val ring = PcmRing(16000 * 3)
+            val ring = PcmRing(16000 * 2)          // the last 2 seconds: just the Hey EV phrase, not what was said before it
             val cmdPcm = ShortArray(16000 * 12)
             var cmdLen = 0
             var wakePcm = ShortArray(0)
@@ -220,10 +220,10 @@ class WakeService : Service() {
     private fun beep() { try { ToneGenerator(AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (_: Exception) {} }
 
     // ------------------------------------------------------------------ phone speech-service engine
-    private fun again(g: Int, delay: Long = 400) { if (running && gen == g) main.postDelayed({ listen(g) }, delay) }
+    private fun again(g: Int, delay: Long = 400) { if (running && gen == g && engine() == "phone") main.postDelayed({ listen(g) }, delay) }   // the offline engine loops by itself
 
     private fun listen(g: Int) {
-        if (!running || gen != g) return
+        if (!running || gen != g || engine() != "phone") return
         val why = block()
         if (why != null) { try { rec?.destroy() } catch (_: Exception) {}; rec = null; status = why; again(g, 1500); return }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { status = "This phone has no speech service"; again(g, 15000); return }
