@@ -84,7 +84,9 @@ object ShortsCounter {
 
     /** Called for every accessibility event. A swipe is a vertical scroll or page change inside the short-video pager. */
     fun onEvent(c: Context, e: AccessibilityEvent) {
-        if (!ScrollStore.enabled || e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
+        if (!ScrollStore.enabled) return
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) { onContent(c, e); return }
+        if (e.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
         val app = appFor(e.packageName?.toString() ?: return) ?: return
         val pageChange = e.fromIndex >= 0 && e.toIndex >= 0 && e.fromIndex != e.toIndex
         val vertical = e.scrollDeltaY != 0 || (e.scrollDeltaX == 0 && e.scrollY != 0) || pageChange
@@ -98,12 +100,56 @@ object ShortsCounter {
         val now = System.currentTimeMillis()
         if (now - last < 600) return                                          // one swipe makes several events
         last = now
+        count(c, app, "")
+    }
+
+    private fun count(c: Context, app: String, how: String) {
         val total = ScrollStore.add(app)
-        debug += "  -> counted ($total)"
+        counted = System.currentTimeMillis()
+        debug += "  -> counted ($total)$how"
         if (total % 25 == 0) {
             val msg = "You have scrolled $total short videos today."
             handler.post { Toast.makeText(c, msg, Toast.LENGTH_LONG).show(); if (Prefs.speak) Voice.speak(msg) }
         }
+    }
+
+    // ---- second way to count: YouTube (and Reels) often send no scroll numbers, so also notice the short itself changing
+    @Volatile private var counted = 0L
+    private var sig = ""
+    private var sigApp = ""
+    private var lastScan = 0L
+    private val NOISE = Regex("like|comment|share|count|time|progress|seek|subscribe|remix|more|mute|volume", RegexOption.IGNORE_CASE)
+
+    private fun texts(n: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int = 0, budget: IntArray = intArrayOf(400)) {
+        if (n == null || depth > 14 || budget[0]-- <= 0) return
+        val id = n.viewIdResourceName ?: ""
+        val t = (n.text?.toString() ?: "").trim()
+        if (t.length in 3..140 && !NOISE.containsMatchIn(id) && t.any { it.isLetter() }) out.add(t)
+        for (i in 0 until n.childCount) texts(n.getChild(i), out, depth + 1, budget)
+    }
+
+    /** The screen changed. In a short-video feed, a new channel/title on screen means a new short. */
+    private fun onContent(c: Context, e: AccessibilityEvent) {
+        val app = appFor(e.packageName?.toString() ?: return) ?: return
+        if (app == "TikTok") return                                          // TikTok already counts well from scrolls
+        val now = System.currentTimeMillis()
+        if (now - lastScan < 500) return
+        lastScan = now
+        val root = EvAccess.instance?.rootInActiveWindow ?: return
+        if (root.packageName?.toString() != e.packageName?.toString()) return
+        if (!inShortFeed(root)) { sig = ""; return }
+        val list = ArrayList<String>(); texts(root, list)
+        val handle = list.firstOrNull { it.startsWith("@") } ?: ""
+        val title = list.filter { !it.startsWith("@") }.maxByOrNull { it.length } ?: ""
+        val now2 = "$handle|$title"
+        if (handle.isEmpty() && title.isEmpty()) return
+        val old = sig; val oldApp = sigApp
+        sig = now2; sigApp = app
+        debug = "$app: in short feed, now showing [${now2.take(70)}]"
+        if (old.isEmpty() || oldApp != app || old == now2) return           // first look, or the same short
+        if (now - counted < 1500 || now - last < 1500) return                // the scroll event already counted this swipe
+        last = now
+        count(c, app, " (new short seen)")
     }
 }
 

@@ -311,6 +311,7 @@ fun ModeToolsPanel(openScreen: (String) -> Unit, scope: CoroutineScope) {
             "baymax" -> {
                 PanelTitle("BAYMAX CARE")
                 BodyHud(accent)
+                BaymaxWatch(accent)
                 EvButton("I feel good", accent = accent) { say("[BAYMAX] I am glad. Good moods are worth keeping. Maybe drink some water.") }
                 EvButton("I feel stressed", accent = accent) { say("[BAYMAX] Let us slow down: breathe in for four, hold for four, out for six. Shall I guide you?") }
                 EvButton("I feel tired", accent = accent) { say("[BAYMAX] Your body is asking for rest. A short break, water and a stretch can help.") }
