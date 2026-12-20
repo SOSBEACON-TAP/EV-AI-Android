@@ -52,6 +52,59 @@ class EvAccess : AccessibilityService() {
         return null
     }
 
+    // ---- voice unlock: types the saved PIN on the lock screen's own PIN pad (only ever touches System UI windows)
+    private fun roots(): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>()
+        try { windows.forEach { w -> w.root?.let { out += it } } } catch (_: Exception) {}
+        rootInActiveWindow?.let { out += it }
+        return out
+    }
+
+    private fun systemUi(n: AccessibilityNodeInfo) = (n.packageName?.toString() ?: "").let { it.contains("systemui") || it.contains("keyguard") }
+
+    private fun findKey(node: AccessibilityNodeInfo, want: String, enter: Boolean): AccessibilityNodeInfo? {
+        if (systemUi(node)) {
+            val id = node.viewIdResourceName ?: ""
+            val t = node.text?.toString() ?: ""
+            val d = node.contentDescription?.toString() ?: ""
+            val hit = if (enter) (id.endsWith("key_enter") || d.equals("enter", true) || d.equals("done", true) || t.equals("enter", true))
+            else (t == want || d == want || id.endsWith(":id/key$want"))
+            if (hit) return node
+        }
+        for (i in 0 until node.childCount) {
+            val c = node.getChild(i) ?: continue
+            findKey(c, want, enter)?.let { return it }
+        }
+        return null
+    }
+
+    private fun click(n: AccessibilityNodeInfo): Boolean {
+        var x: AccessibilityNodeInfo? = n
+        while (x != null && !x.isClickable) x = x.parent
+        return x?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
+    }
+
+    /** Taps [pin] on the lock screen's PIN pad. [done] gets a plain-words result. */
+    fun typePin(pin: String, done: (String) -> Unit) {
+        val h = Handler(Looper.getMainLooper())
+        var idx = 0; var tries = 0
+        fun step() {
+            if (tries++ > 50) { done("Couldn't find the lock screen's PIN pad. This phone may hide it from accessibility."); return }
+            if (idx < pin.length) {
+                val ch = pin[idx].toString()
+                val node = roots().firstNotNullOfOrNull { findKey(it, ch, false) }
+                if (node != null && click(node)) { idx++; h.postDelayed({ step() }, 110) } else h.postDelayed({ step() }, 250)
+            } else {
+                roots().firstNotNullOfOrNull { findKey(it, "", true) }?.let { click(it) }
+                h.postDelayed({
+                    val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+                    done(if (km.isKeyguardLocked) "Typed the PIN but the phone is still locked (wrong PIN, or the pad is not the PIN kind)." else "Unlocked.")
+                }, 1200)
+            }
+        }
+        step()
+    }
+
     companion object {
         var instance: EvAccess? = null
         @Volatile var pendingPackage: String? = null

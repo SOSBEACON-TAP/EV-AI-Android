@@ -283,6 +283,7 @@ class WakeService : Service() {
     // ------------------------------------------------------------------ running a command
     /** A command was heard. [audio] is what was recorded (offline engine only); with Recognise my voice on, it must match an enrolled voice. */
     private fun accept(cmd: String, audio: ShortArray?) {
+        var voiceOk = false
         if (Prefs.voiceLock && VoicePrint.profiles().isNotEmpty()) {
             if (audio == null) {
                 status = "Recognise my voice needs the offline engine. Ignored: \"${cmd.take(30)}\""
@@ -301,8 +302,9 @@ class WakeService : Service() {
                 afterReply(2500); return
             }
             status = "Voice recognised: ${v.who}"
+            voiceOk = true
         }
-        run(cmd)
+        run(cmd, voiceOk)
     }
 
     private fun afterReply(delayMs: Long) {
@@ -317,13 +319,22 @@ class WakeService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun run(cmd: String) {
+    private fun run(cmd: String, voiceOk: Boolean = false) {
         wake()
         val low = cmd.lowercase(Locale.ROOT)
         if (Regex("^(open|unlock|wake)( my)?( the)? (phone|screen)\\b").containsMatchIn(low) || low == "unlock") {
+            val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+            if (!km.isKeyguardLocked) { Voice.speakNow("The phone is already unlocked."); afterReply(2000); return }
             startActivity(Intent(this, UnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Voice.speakNow("Unlock with your fingerprint or PIN.")
-            afterReply(2500)
+            val pin = if (Prefs.voiceUnlock && voiceOk && Prefs.voiceLock && EvAccess.instance != null) PinVault.load() else null
+            if (pin != null) {
+                // opt-in voice unlock: only after the voice matched an enrolled voice; the PIN is typed on the lock screen's own pad
+                main.postDelayed({ EvAccess.instance?.typePin(pin) { msg -> status = "Voice unlock: $msg"; if (msg != "Unlocked.") Voice.speakNow(msg) } }, 900)
+                afterReply(4000)
+            } else {
+                Voice.speakNow("Unlock with your fingerprint or PIN.")
+                afterReply(2500)
+            }
             return
         }
         scope.launch {

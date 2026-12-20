@@ -219,5 +219,43 @@ fun VoiceSettingsSection() {
             Modifier.padding(top = 8.dp), color = dim)
     }
 
+    Section("Unlock by voice (experimental, off by default)") {
+        var pinText by remember { mutableStateOf("") }
+        var pinSaved by remember { mutableStateOf(PinVault.has()) }
+        var unlock by remember { mutableStateOf(Prefs.voiceUnlock) }
+        var access by remember { mutableStateOf(EvAccess.enabled(ctx)) }
+        LaunchedEffect(Unit) { while (true) { delay(1500); access = EvAccess.enabled(ctx) } }
+        Text("Say \"Hey EV, unlock\" and EV types your phone's PIN on the lock screen for you.", color = ink)
+        Text("This means EV keeps your PIN on the phone (encrypted with Android's key store). Anyone whose voice is close to yours, or a recording of you, " +
+            "could unlock the phone and everything on it, including banking apps. That is far weaker than your fingerprint, and Android's Smart Lock is safer. " +
+            "It only works with a PIN (not a pattern), with Recognise my voice switched on, and it may not work on phones that hide the PIN pad from accessibility. " +
+            "Use it only if you accept that.", Modifier.padding(top = 6.dp), color = dim)
+        OutlinedTextField(pinText, { pinText = it.filter(Char::isDigit).take(16) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+            label = { Text(if (pinSaved) "PIN saved. Type a new one to replace it" else "Your phone's PIN") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword))
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(enabled = pinText.length >= 4, onClick = {
+                try { PinVault.save(pinText); pinSaved = true; pinText = ""; note = "PIN saved on this phone." } catch (e: Exception) { note = "Could not save the PIN safely on this phone." }
+            }) { Text("Save PIN") }
+            OutlinedButton(enabled = pinSaved, onClick = { PinVault.clear(); pinSaved = false; unlock = false; note = "PIN forgotten." }) { Text("Forget PIN") }
+        }
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Switch(unlock, {
+                if (!it) { Prefs.voiceUnlock = false; unlock = false }
+                else if (!pinSaved) note = "Save your PIN first."
+                else if (!(Prefs.voiceLock && voices.isNotEmpty())) note = "Switch on Recognise my voice (with a voice added) first, so only your voice works."
+                else if (!access) note = "Turn on EV AI in the phone's Accessibility settings first (button below)."
+                else { Prefs.voiceUnlock = true; unlock = true }
+            })
+            Spacer(Modifier.width(8.dp))
+            Text("Allow \"Hey EV, unlock\" to type my PIN", color = ink)
+        }
+        Text("Accessibility: " + if (access) "on" else "off", Modifier.padding(top = 6.dp), color = dim)
+        if (!access) OutlinedButton(onClick = {
+            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, modifier = Modifier.padding(top = 4.dp)) { Text("Open Accessibility settings") }
+    }
+
     if (note.isNotEmpty()) Text(note, Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.primary)
 }

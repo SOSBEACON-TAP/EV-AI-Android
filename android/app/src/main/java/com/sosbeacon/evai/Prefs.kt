@@ -53,6 +53,8 @@ object Prefs {
     var listenWhen by StrPref("listen_when", "always")         // always | screen | charging
     var voiceLock by BoolPref("voice_lock", false)             // only obey enrolled voices
     var voiceSens by IntPref("voice_sens", 1)                  // 0 strict, 1 balanced, 2 relaxed
+    var voiceUnlock by BoolPref("voice_unlock", false)         // opt in: type the saved PIN for a recognised voice
+    var pinEnc by StrPref("pin_enc", "")                       // the PIN, encrypted with a key-store key
     var voiceprints by StrPref("voiceprints", "[]")            // enrolled voices, stored on this phone only
     var lastSeen by LongPref("last_seen", 0L)
     var jarvis by BoolPref("jarvis", false)
