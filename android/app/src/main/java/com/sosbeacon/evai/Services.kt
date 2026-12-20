@@ -52,6 +52,36 @@ class EvAccess : AccessibilityService() {
         return null
     }
 
+    // ---- reading another app's screen (the watch app)
+    fun inPackage(pkg: String): Boolean = rootInActiveWindow?.packageName?.toString() == pkg
+
+    fun screenTexts(pkg: String): List<String> {
+        val out = ArrayList<String>()
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 25) return
+            if (n.packageName?.toString() == pkg) {
+                val t = n.text?.toString()?.trim().orEmpty()
+                val d = n.contentDescription?.toString()?.trim().orEmpty()
+                if (t.isNotEmpty() && t.length <= 160) out += t
+                if (d.isNotEmpty() && d != t && d.length <= 160) out += d
+            }
+            for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+        }
+        rootInActiveWindow?.let { if (it.packageName?.toString() == pkg) walk(it, 0) }
+        return out
+    }
+
+    fun scrollForward(pkg: String): Boolean {
+        fun find(n: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+            if (depth > 25) return null
+            if (n.isScrollable && n.packageName?.toString() == pkg) return n
+            for (i in 0 until n.childCount) n.getChild(i)?.let { c -> find(c, depth + 1)?.let { return it } }
+            return null
+        }
+        val root = rootInActiveWindow ?: return false
+        return find(root, 0)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) ?: false
+    }
+
     // ---- voice unlock: types the saved PIN on the lock screen's own PIN pad (only ever touches System UI windows)
     private fun roots(): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()

@@ -61,7 +61,9 @@ object UsageSync {
             arr.put(JSONObject().put("d", d.day).put("t", d.totalMs / 1000)
                 .put("a", JSONArray().also { a -> d.apps.forEach { a.put(JSONArray().put(it.first).put(it.second / 1000)) } }))
         }
-        val body = JSONObject().put("v", 1).put("from", "phone").put("ts", System.currentTimeMillis() / 1000).put("days", arr).toString()
+        val watch = JSONArray().also { w -> WatchReader.items().take(12).forEach { w.put(JSONArray().put(it.first.take(40)).put(it.second.take(40))) } }
+        val body = JSONObject().put("v", 1).put("from", "phone").put("ts", System.currentTimeMillis() / 1000).put("days", arr)
+            .put("w", watch).put("wt", Prefs.watchTs / 1000).toString()
         return try {
             val u = URL("${Prefs.server.trimEnd('/')}/${topic(id, "phone")}")
             val con = u.openConnection() as HttpURLConnection

@@ -143,6 +143,13 @@ object Ai {
         return JSONObject(text)
     }
 
+    /** One plain question to the AI with no tools and no conversation history; returns its text. */
+    suspend fun oneShot(system: String, user: String): String = withContext(Dispatchers.IO) {
+        val msgs = JSONArray().put(JSONObject().put("role", "system").put("content", system)).put(JSONObject().put("role", "user").put("content", user))
+        val r = post(JSONObject().put("model", model()).put("messages", msgs))
+        r.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+    }
+
     /** Sends [userText]; runs any tools the model asks for; returns the final reply. */
     suspend fun chat(userText: String, onTool: (String) -> Unit): String = withContext(Dispatchers.IO) {
         if (Prefs.apiKey.isBlank()) return@withContext "I need an AI key first. Open Settings and paste your key."

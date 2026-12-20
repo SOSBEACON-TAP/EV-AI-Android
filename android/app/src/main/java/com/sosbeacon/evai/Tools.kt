@@ -172,6 +172,10 @@ object Tools {
         def("search_web", "Search the web in the browser.", "*query:string:Search words") {
             openSite("https://www.google.com/search?q=${enc(it.getString("query"))}")
         }
+        def("check_watch", "Read the user's smartwatch numbers (steps, heart rate, sleep, SpO2) by opening the NoiseFit app on this phone. Use for questions about the watch or health stats today.") {
+            val msg = kotlinx.coroutines.runBlocking { WatchReader.refresh(ctx) }
+            if (WatchReader.items().isEmpty()) msg else msg + " " + WatchReader.summary()
+        }
         def("open_youtube", "Open YouTube.") { openApp("YouTube") }
         def("search_youtube", "Search YouTube for something.", "*query:string:Search words") {
             openSite("https://www.youtube.com/results?search_query=${enc(it.getString("query"))}")

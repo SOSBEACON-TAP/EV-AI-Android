@@ -317,6 +317,7 @@ fun InsightsScreen() {
             }
         }
         OutlinedButton(onClick = { tick++ }) { Text("Refresh") }
+        WatchSection()
         LaptopUsage(tick)
     }
 }

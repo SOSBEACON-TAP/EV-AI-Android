@@ -55,6 +55,9 @@ object Prefs {
     var voiceSens by IntPref("voice_sens", 1)                  // 0 strict, 1 balanced, 2 relaxed
     var voiceUnlock by BoolPref("voice_unlock", false)         // opt in: type the saved PIN for a recognised voice
     var pinEnc by StrPref("pin_enc", "")                       // the PIN, encrypted with a key-store key
+    var watchJson by StrPref("watch_json", "[]")                // the watch numbers EV last read from NoiseFit
+    var watchRaw by StrPref("watch_raw", "")
+    var watchTs by LongPref("watch_ts", 0L)
     var voiceprints by StrPref("voiceprints", "[]")            // enrolled voices, stored on this phone only
     var lastSeen by LongPref("last_seen", 0L)
     var jarvis by BoolPref("jarvis", false)
