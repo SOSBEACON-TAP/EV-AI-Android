@@ -98,7 +98,7 @@ class EvAccess : AccessibilityService() {
             val t = node.text?.toString() ?: ""
             val d = node.contentDescription?.toString() ?: ""
             val hit = if (enter) (id.endsWith("key_enter") || d.equals("enter", true) || d.equals("done", true) || t.equals("enter", true))
-            else (t == want || d == want || id.endsWith(":id/key$want"))
+            else (t == want || d == want || id.endsWith(":id/key$want") || (want.length == 1 && want[0].isDigit() && d.equals(DIGIT_WORDS[want[0] - '0'], true)))
             if (hit) return node
         }
         for (i in 0 until node.childCount) {
@@ -114,22 +114,43 @@ class EvAccess : AccessibilityService() {
         return x?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false
     }
 
-    /** Taps [pin] on the lock screen's PIN pad. [done] gets a plain-words result. */
+    private val DIGIT_WORDS = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+
+    private fun seen(): String {
+        val rs = roots()
+        return "Accessibility can see ${rs.size} window(s), ${rs.count { systemUi(it) }} of them from the lock screen."
+    }
+
+    /** Taps [pin] on the lock screen's PIN pad. Waits up to about 18 seconds for the pad to appear. [done] gets a plain-words result. */
     fun typePin(pin: String, done: (String) -> Unit) {
         val h = Handler(Looper.getMainLooper())
-        var idx = 0; var tries = 0
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        var idx = 0; var tries = 0; var enters = 0; var padSeen = false
         fun step() {
-            if (tries++ > 50) { done("Couldn't find the lock screen's PIN pad. This phone may hide it from accessibility."); return }
+            tries++
+            if (!km.isKeyguardLocked && idx > 0) { done("Unlocked."); return }
+            if (tries > 72) {
+                done(if (padSeen) "Typed $idx of ${pin.length} digits, then the pad stopped answering." else "Couldn't find the lock screen's PIN pad. " + seen() + " This phone may hide it from accessibility, or the pad is a pattern or password.")
+                return
+            }
             if (idx < pin.length) {
                 val ch = pin[idx].toString()
                 val node = roots().firstNotNullOfOrNull { findKey(it, ch, false) }
-                if (node != null && click(node)) { idx++; h.postDelayed({ step() }, 110) } else h.postDelayed({ step() }, 250)
+                if (node != null) padSeen = true
+                if (node != null && click(node)) { idx++; h.postDelayed({ step() }, 130) }
+                else {
+                    if (tries == 14 && !padSeen) UnlockLauncher.show(this@EvAccess)      // still no pad after ~3 s: ask Android to show it again
+                    h.postDelayed({ step() }, 250)
+                }
             } else {
-                roots().firstNotNullOfOrNull { findKey(it, "", true) }?.let { click(it) }
+                val enter = roots().firstNotNullOfOrNull { findKey(it, "", true) }
+                if (enter != null) click(enter)
+                enters++
                 h.postDelayed({
-                    val km = getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
-                    done(if (km.isKeyguardLocked) "Typed the PIN but the phone is still locked (wrong PIN, or the pad is not the PIN kind)." else "Unlocked.")
-                }, 1200)
+                    if (!km.isKeyguardLocked) done("Unlocked.")
+                    else if (enters < 3) step()
+                    else done("Typed all ${pin.length} digits but the phone is still locked (wrong PIN, or no Enter key was found on this pad).")
+                }, 900)
             }
         }
         step()

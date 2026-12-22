@@ -73,6 +73,7 @@ class WakeService : Service() {
             postOff(this)
             stopSelf(); return START_NOT_STICKY
         }
+        OfflineAuto.ensure(this)
         if (!running) {
             running = true
             try {   // keep the CPU awake so listening continues with the screen off
@@ -96,7 +97,7 @@ class WakeService : Service() {
         super.onDestroy()
     }
 
-    private fun engine(): String = if (Prefs.wakeEngine == "offline" && VoskModelStore.ready(this)) "offline" else "phone"
+    private fun engine(): String = if (Prefs.wakeEngine == "offline" && !offlineBroken && VoskModelStore.ready(this)) "offline" else "phone"
 
     private fun startEngine() {
         val g = ++gen
@@ -133,7 +134,7 @@ class WakeService : Service() {
             val model = VoskModelStore.model(this)
             if (model == null) {
                 status = "The offline model could not load (low memory?). Using the phone's speech service."
-                Prefs.wakeEngine = "phone"
+                offlineBroken = true
                 main.post { if (gen == myGen) startEngine() }
                 return
             }
@@ -173,7 +174,7 @@ class WakeService : Service() {
                         cmdRec?.close(); cmdRec = Recognizer(model, 16000f)
                         cmdLen = 0; speechSeen = false; cmdStart = now; state = 1
                         status = "Heard Hey EV. Listening for your command…"
-                        beep(); mutedUntil = SystemClock.elapsedRealtime() + 350
+                        Quiet.cue(); mutedUntil = SystemClock.elapsedRealtime() + 350
                     }
                 } else {
                     val rc = cmdRec!!
@@ -193,7 +194,7 @@ class WakeService : Service() {
             }
         } catch (t: Throwable) {
             status = "Offline listening stopped: ${t.javaClass.simpleName}. Using the phone's speech service."
-            Prefs.wakeEngine = "phone"
+            offlineBroken = true
             main.post { if (running && gen == myGen) startEngine() }
         } finally {
             try { ar?.let { stopAr(it) } } catch (_: Exception) {}
@@ -217,7 +218,6 @@ class WakeService : Service() {
     private fun text(json: String): String = try { JSONObject(json).optString("text").trim() } catch (e: Exception) { "" }
     private fun partial(json: String): String = try { JSONObject(json).optString("partial").trim() } catch (e: Exception) { "" }
     private fun isWake(t: String) = t in WAKE_PHRASES
-    private fun beep() { try { ToneGenerator(AudioManager.STREAM_MUSIC, 60).startTone(ToneGenerator.TONE_PROP_BEEP, 120) } catch (_: Exception) {} }
 
     // ------------------------------------------------------------------ phone speech-service engine
     private fun again(g: Int, delay: Long = 400) { if (running && gen == g && engine() == "phone") main.postDelayed({ listen(g) }, delay) }   // the offline engine loops by itself
@@ -234,18 +234,20 @@ class WakeService : Service() {
         } catch (e: Exception) { SpeechRecognizer.createSpeechRecognizer(this) }
         rec = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { status = "Listening for Hey EV" }
+            override fun onReadyForSpeech(p: Bundle?) { status = "Listening for Hey EV"; Quiet.mute(900) }
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(v: Float) {}
             override fun onBufferReceived(b: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() { Quiet.mute(1000) }
             override fun onEvent(t: Int, p: Bundle?) {}
             override fun onPartialResults(p: Bundle?) {}
             override fun onResults(res: Bundle?) {
+                Quiet.mute(1000)
                 val said = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 handle(g, said)
             }
             override fun onError(error: Int) {
+                Quiet.mute(1000)
                 status = "Speech service said error $error (" + when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "nothing heard, normal"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "microphone permission missing"
@@ -263,6 +265,7 @@ class WakeService : Service() {
             .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        Quiet.mute(1500)                                  // the "ding" that starts listening
         try { r.startListening(i) } catch (e: Exception) { again(g, 3000) }
     }
 
@@ -287,21 +290,25 @@ class WakeService : Service() {
         if (Prefs.voiceLock && VoicePrint.profiles().isNotEmpty()) {
             if (audio == null) {
                 status = "Recognise my voice needs the offline engine. Ignored: \"${cmd.take(30)}\""
+                logUnlock("Heard \"${cmd.take(30)}\" but Recognise my voice needs the offline engine (the phone speech service gives no audio to check).")
                 Voice.speakNow("Voice check needs the offline engine. Turn it on in Settings.")
                 again(gen); return
             }
             val v = VoicePrint.verify(audio)
             if (!v.enough) {
                 status = "Not enough clear speech to check your voice. Ignored: \"${cmd.take(30)}\""
+                logUnlock("Heard \"${cmd.take(30)}\" but there was not enough clear speech to check the voice. Speak louder, closer to the phone.")
                 Voice.speakNow("I couldn't hear you clearly enough to check your voice. Try again a bit louder.")
                 afterReply(2500); return
             }
             if (!v.ok) {
                 status = "Voice not recognised (score %.1f, needs %.1f or less). Ignored: \"%s\"".format(Locale.US, v.score, v.limit, cmd.take(30))
+                logUnlock("Heard \"${cmd.take(30)}\": voice NOT recognised (score %.1f, needs %.1f or less). Add your voice again, or choose Relaxed.".format(Locale.US, v.score, v.limit))
                 Voice.speakNow("Sorry, I only listen to " + VoicePrint.profiles().joinToString(" and ") { it.name } + ".")
                 afterReply(2500); return
             }
             status = "Voice recognised: ${v.who}"
+            logUnlock("Heard \"${cmd.take(30)}\": voice recognised as ${v.who} (score %.1f, limit %.1f).".format(Locale.US, v.score, v.limit))
             voiceOk = true
         }
         run(cmd, voiceOk)
@@ -322,21 +329,7 @@ class WakeService : Service() {
     private fun run(cmd: String, voiceOk: Boolean = false) {
         wake()
         val low = cmd.lowercase(Locale.ROOT)
-        if (Regex("^(open|unlock|wake)( my)?( the)? (phone|screen)\\b").containsMatchIn(low) || low == "unlock") {
-            val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-            if (!km.isKeyguardLocked) { Voice.speakNow("The phone is already unlocked."); afterReply(2000); return }
-            startActivity(Intent(this, UnlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            val pin = if (Prefs.voiceUnlock && voiceOk && Prefs.voiceLock && EvAccess.instance != null) PinVault.load() else null
-            if (pin != null) {
-                // opt-in voice unlock: only after the voice matched an enrolled voice; the PIN is typed on the lock screen's own pad
-                main.postDelayed({ EvAccess.instance?.typePin(pin) { msg -> status = "Voice unlock: $msg"; if (msg != "Unlocked.") Voice.speakNow(msg) } }, 900)
-                afterReply(4000)
-            } else {
-                Voice.speakNow("Unlock with your fingerprint or PIN.")
-                afterReply(2500)
-            }
-            return
-        }
+        if (UNLOCK_WORDS.containsMatchIn(low.trim().trimEnd('.', '!', '?'))) { unlock(voiceOk); return }
         scope.launch {
             val reply = try { Ai.chat(cmd) { } } catch (e: Exception) { "Sorry, that didn't work." }
             Ui.messages.add(Ui.Msg(true, cmd)); Ui.messages.add(Ui.Msg(false, reply))
@@ -345,8 +338,49 @@ class WakeService : Service() {
         }
     }
 
+    /** "Hey EV, unlock" / "open phone": wakes the screen, shows the lock screen's own prompt and, only when enabled and the voice matched, types the PIN. */
+    private fun unlock(voiceOk: Boolean) {
+        val km = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        logUnlock("Asked to unlock. Voice matched: ${if (voiceOk) "yes" else "no"}. Phone locked: ${if (km.isKeyguardLocked) "yes" else "no"}. Screen on: ${if (pm.isInteractive) "yes" else "no"}.")
+        if (!km.isKeyguardLocked) {
+            if (!pm.isInteractive) { UnlockLauncher.wakeScreen(this); logUnlock("The phone was not locked yet, only asleep: woke the screen.") }
+            else Voice.speakNow("The phone is already unlocked.")
+            afterReply(2000); return
+        }
+        if (Prefs.voiceUnlock && !voiceOk) logUnlock("The PIN is not typed: this needs Recognise my voice on, and your voice matched.")
+        if (Prefs.voiceUnlock && voiceOk && EvAccess.instance == null) logUnlock("The PIN is not typed: EV AI's Accessibility setting is off.")
+        val pin = if (Prefs.voiceUnlock && voiceOk && Prefs.voiceLock && EvAccess.instance != null) PinVault.load() else null
+        if (Prefs.voiceUnlock && voiceOk && pin == null && EvAccess.instance != null) logUnlock("The saved PIN could not be read. Save it again in Settings.")
+        logUnlock("Lock screen prompt: " + UnlockLauncher.show(this))
+        if (pin != null) {
+            // opt-in voice unlock: only after the voice matched an enrolled voice; the PIN is typed on the lock screen's own pad
+            main.postDelayed({
+                EvAccess.instance?.typePin(pin) { msg -> logUnlock(msg); status = "Voice unlock: $msg"; if (msg != "Unlocked.") Voice.speakNow(msg) }
+            }, 600)
+            afterReply(6000)
+        } else {
+            Voice.speakNow("Unlock with your fingerprint or PIN.")
+            afterReply(2500)
+        }
+    }
+
     companion object {
         @Volatile private var instance: WakeService? = null
+        @Volatile var offlineBroken = false          // the offline engine failed this time: use the phone's speech service until the app restarts
+
+        private val UNLOCK_WORDS = Regex("^(please )?((unlock|wake( up)?)( my| the| this)*( phone| screen| device| mobile| lock screen)?|" +
+            "open( up)?( my| the| this)* (phone|screen|device|mobile|lock screen))( please)?$")
+
+        private val ulog = java.util.ArrayDeque<String>()
+        fun logUnlock(msg: String) {
+            synchronized(ulog) {
+                ulog.addLast(java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(java.util.Date()) + "  " + msg)
+                while (ulog.size > 12) ulog.removeFirst()
+            }
+        }
+        /** The last voice-unlock steps, newest first. */
+        fun unlockLog(): String = synchronized(ulog) { ulog.toList().reversed().joinToString("\n") }
         @Volatile var status = "Off"
         @Volatile var paused = false
             private set
@@ -398,5 +432,42 @@ class UnlockActivity : Activity() {
                 override fun onDismissError() { finish() }
             })
         } else finish()
+    }
+}
+
+/** Turns the screen on and shows the lock screen's own prompt, from the background where Android allows it. */
+object UnlockLauncher {
+    fun wakeScreen(c: Context) {
+        try {
+            val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
+            @Suppress("DEPRECATION")
+            pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE, "evai:screen").acquire(8000)
+        } catch (_: Exception) {}
+    }
+
+    /** Returns a plain description of how the prompt was started (for the log). */
+    fun show(c: Context): String {
+        wakeScreen(c)
+        val i = Intent(c, UnlockActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        // Android 10+ blocks a background service from opening a screen; the accessibility service is allowed to.
+        EvAccess.instance?.let { a ->
+            try { a.startActivity(i); return "started through the Accessibility service." } catch (_: Exception) {}
+        }
+        try { c.startActivity(i) } catch (_: Exception) {}
+        return try { fullScreen(c, i); "asked with a full-screen notification (Accessibility is off, so Android may have blocked a direct start)." }
+        catch (_: Exception) { "tried a direct start only (Android may have blocked it; turn on Accessibility for EV AI)." }
+    }
+
+    private fun fullScreen(c: Context, i: Intent) {
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("evai_unlock", "Unlock prompt", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(null, null); enableVibration(false)
+        })
+        val pi = PendingIntent.getActivity(c, 13, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(c, "evai_unlock").setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setContentTitle("EV AI").setContentText("Tap to unlock your phone")
+            .setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(8000).build()
+        try { nm.notify(904, n) } catch (_: SecurityException) {}
     }
 }

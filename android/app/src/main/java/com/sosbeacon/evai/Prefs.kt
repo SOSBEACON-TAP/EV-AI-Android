@@ -49,7 +49,11 @@ object Prefs {
     var computeKey by StrPref("compute_key", "")
     var listen by BoolPref("listen", true)
     var wake by BoolPref("wake_word", false)
-    var wakeEngine by StrPref("wake_engine", "phone")          // phone = the phone's speech service, offline = on-phone model
+    var wakeEngine by StrPref("wake_engine", "offline")        // offline = on-phone model (silent, default); phone = the phone's speech service (beeps)
+    var engineChosen by BoolPref("engine_chosen", false)       // the user picked an engine themselves, so EV never switches it
+    var micEngine by StrPref("mic_engine", "offline")          // the in-app Mic button: offline (silent) or phone (more accurate, may beep)
+    var cue by StrPref("wake_cue", "none")                     // what EV does when it hears "Hey EV": none | vibrate | beep
+    var autoDlTried by LongPref("auto_dl_tried", 0L)
     var listenWhen by StrPref("listen_when", "always")         // always | screen | charging
     var voiceLock by BoolPref("voice_lock", false)             // only obey enrolled voices
     var voiceSens by IntPref("voice_sens", 1)                  // 0 strict, 1 balanced, 2 relaxed

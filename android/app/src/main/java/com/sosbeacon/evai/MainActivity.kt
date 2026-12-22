@@ -71,6 +71,7 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         // opening the app is the one moment Android lets a microphone service start: bring "Hey EV" back if it was switched on
         if (Prefs.wake && !WakeService.running) WakeService.start(this)
+        OfflineAuto.ensure(this)        // fetch the silent offline voice engine by itself on Wi-Fi
     }
 }
 

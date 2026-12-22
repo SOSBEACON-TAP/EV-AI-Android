@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1000
-        versionName = "1.0.21"
+        versionName = "1.0.22"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {

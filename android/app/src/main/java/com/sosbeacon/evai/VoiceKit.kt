@@ -5,6 +5,8 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.LibVosk
@@ -34,7 +36,12 @@ object VoskModelStore {
     fun ready(c: Context) = File(dir(c), "am/final.mdl").exists()
 
     /** Returns null on success, or a plain-words error. [onProgress] gets 0..100. */
-    fun download(c: Context, onProgress: (Int) -> Unit): String? {
+    private val dlLock = Any()
+    fun download(c: Context, onProgress: (Int) -> Unit): String? = synchronized(dlLock) {
+        if (ready(c)) { onProgress(100); null } else downloadNow(c, onProgress)      // a second caller waits, then finds it already there
+    }
+
+    private fun downloadNow(c: Context, onProgress: (Int) -> Unit): String? {
         val tmpZip = File(c.cacheDir, "vosk-model.zip")
         val tmpDir = File(c.filesDir, "vosk-model.tmp")
         try {
@@ -113,7 +120,7 @@ class PcmRing(private val cap: Int) {
 }
 
 /** One enrolled voice. */
-class VoiceProfile(val name: String, val mean: DoubleArray, val scale: DoubleArray, val base: Double)
+class VoiceProfile(val name: String, val mean: DoubleArray, val scale: DoubleArray, val base: Double, val v: Int = 2)   // v 1: long sentences only; v 2: also the short Hey EV phrases
 
 /**
  * A basic voice match: the average vocal-tract shape (MFCC) and pitch of a few seconds of speech, compared with what was recorded when a voice
@@ -128,12 +135,15 @@ object VoicePrint {
     private const val MELS = 40
     private const val NCEP = 19
     val MULT = doubleArrayOf(1.8, 2.2, 2.8)                    // strict, balanced, relaxed
+    // The short phrases come first and twice: the voice is checked on "Hey EV, unlock" / "Hey EV, open phone", which are short,
+    // so the voice must be learned from short phrases too (a few long sentences alone make a short command look like a stranger).
     val PROMPTS = listOf(
+        "Hey EV, open phone.",
+        "Hey EV, unlock.",
         "Hey EV, what's the weather like today?",
-        "Open my messages and read the latest one.",
-        "Set a reminder for tomorrow at nine in the morning.",
-        "Play some music and turn the volume down a little.",
-        "Call my mother and tell her I'll be late.")
+        "Hey EV, open my messages and read the latest one.",
+        "Hey EV, open phone.",
+        "Hey EV, unlock.")
 
     private val window = DoubleArray(FRAME) { 0.54 - 0.46 * cos(2 * PI * it / (FRAME - 1)) }
     private fun hz2mel(h: Double) = 2595.0 * log10(1.0 + h / 700.0)
@@ -269,14 +279,14 @@ object VoicePrint {
         (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
             fun arr(k: String) = o.getJSONArray(k).let { j -> DoubleArray(j.length()) { j.getDouble(it) } }
-            VoiceProfile(o.getString("n"), arr("m"), arr("s"), o.getDouble("b"))
+            VoiceProfile(o.getString("n"), arr("m"), arr("s"), o.getDouble("b"), o.optInt("v", 1))
         }
     } catch (e: Exception) { emptyList() }
 
     private fun save(list: List<VoiceProfile>) {
         val a = JSONArray()
         list.forEach { p ->
-            a.put(JSONObject().put("n", p.name).put("b", p.base)
+            a.put(JSONObject().put("n", p.name).put("b", p.base).put("v", p.v)
                 .put("m", JSONArray().also { j -> p.mean.forEach { j.put(it) } })
                 .put("s", JSONArray().also { j -> p.scale.forEach { j.put(it) } }))
         }
@@ -330,4 +340,52 @@ object MicRec {
         }
         return if (got >= want / 2) out.copyOf(got) else null
     }
+}
+
+/** Opens the microphone for 16 kHz speech (null when it is busy or not allowed). The caller stops and releases it. */
+object Mic {
+    @SuppressLint("MissingPermission")
+    fun open(): AudioRecord? {
+        val min = AudioRecord.getMinBufferSize(VoicePrint.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        if (min <= 0) return null
+        return try {
+            val a = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, VoicePrint.RATE, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, max(min, VoicePrint.RATE * 2))
+            if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); null } else { a.startRecording(); a }
+        } catch (e: Exception) { null }
+    }
+}
+
+/**
+ * The offline engine makes no sound and can check whose voice it is, so EV downloads it by itself (about 36 MB) when Hey EV is on and the
+ * phone is on Wi-Fi or another unmetered connection. It tries at most every 6 hours, and never switches an engine you chose yourself.
+ */
+object OfflineAuto {
+    @Volatile var progress = -1          // -1 when not downloading, else 0..100
+    @Volatile private var running = false
+
+    fun ensure(c: Context) {
+        val app = c.applicationContext
+        if (!Prefs.wake || running || VoskModelStore.ready(app)) return
+        if (System.currentTimeMillis() - Prefs.autoDlTried < 6 * 3600_000L) return
+        if (!unmetered(app)) return
+        running = true
+        Prefs.autoDlTried = System.currentTimeMillis()
+        Thread {
+            progress = 0
+            val err = try { VoskModelStore.download(app) { progress = it } } catch (e: Exception) { e.message ?: "failed" }
+            progress = -1; running = false
+            if (err == null) {
+                if (!Prefs.engineChosen) Prefs.wakeEngine = "offline"
+                WakeService.offlineBroken = false
+                WakeService.reload()
+            }
+        }.also { it.name = "evai-model"; it.isDaemon = true; it.start() }
+    }
+
+    private fun unmetered(c: Context): Boolean = try {
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    } catch (e: Exception) { false }
 }

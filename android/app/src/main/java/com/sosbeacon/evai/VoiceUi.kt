@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -55,12 +56,15 @@ fun VoiceSettingsSection() {
     var modelReady by remember { mutableStateOf(VoskModelStore.ready(ctx)) }
     var dl by remember { mutableStateOf(-1) }            // -1 not downloading, else 0..100
     var status by remember { mutableStateOf(WakeService.status) }
+    var autoDl by remember { mutableStateOf(OfflineAuto.progress) }
+    var micEngine by remember { mutableStateOf(Prefs.micEngine) }
+    var cue by remember { mutableStateOf(Prefs.cue) }
     var note by remember { mutableStateOf("") }
     var newName by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }       // adding or testing a voice
     var step by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) { while (true) { delay(1000); status = WakeService.status; modelReady = VoskModelStore.ready(ctx) } }
+    LaunchedEffect(Unit) { while (true) { delay(1000); status = WakeService.status; modelReady = VoskModelStore.ready(ctx); autoDl = OfflineAuto.progress } }
 
     fun hasMic() = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     fun turnOn() { Prefs.wake = true; wake = true; WakeService.start(ctx) }
@@ -76,7 +80,7 @@ fun VoiceSettingsSection() {
             val err = withContext(Dispatchers.IO) { VoskModelStore.download(ctx) { dl = it } }
             dl = -1
             modelReady = VoskModelStore.ready(ctx)
-            if (err == null) { Prefs.wakeEngine = "offline"; engine = "offline"; WakeService.reload(); note = "Offline engine ready and switched on." }
+            if (err == null) { Prefs.wakeEngine = "offline"; engine = "offline"; WakeService.offlineBroken = false; WakeService.reload(); note = "Offline engine ready and switched on." }
             else note = err
         }
     }
@@ -141,13 +145,18 @@ fun VoiceSettingsSection() {
         if (wake) Text("Status: $status", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.primary)
 
         Text("Listening engine", Modifier.padding(top = 12.dp), color = ink)
+        val effective = if (engine == "offline" && modelReady) "offline" else "phone"
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = engine == "phone", onClick = { Prefs.wakeEngine = "phone"; engine = "phone"; WakeService.reload() },
-                label = { Text("Phone speech service") })
-            FilterChip(selected = engine == "offline", enabled = modelReady, onClick = { Prefs.wakeEngine = "offline"; engine = "offline"; WakeService.reload() },
-                label = { Text("Offline (on this phone)") })
+            FilterChip(selected = effective == "offline", enabled = modelReady, onClick = { Prefs.wakeEngine = "offline"; Prefs.engineChosen = true; engine = "offline"; WakeService.reload() },
+                label = { Text("Offline: silent, on this phone") })
+            FilterChip(selected = effective == "phone", onClick = { Prefs.wakeEngine = "phone"; Prefs.engineChosen = true; engine = "phone"; WakeService.reload() },
+                label = { Text("Phone speech service: beeps") })
         }
         if (!modelReady) {
+            Text("The phone's speech service plays a \"ding\" each time it starts listening and cannot check whose voice it is, so voice unlock cannot work with it. " +
+                "The offline engine makes no sound. EV downloads it by itself (about 36 MB) when Hey EV is on and you are on Wi-Fi, or you can tap below.",
+                Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error)
+            if (autoDl >= 0 && dl < 0) Text("Downloading the offline voice engine by itself… $autoDl%", color = dim)
             if (dl >= 0) {
                 LinearProgressIndicator(progress = { dl / 100f }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 Text("Downloading the offline voice model… $dl%", color = dim)
@@ -156,7 +165,7 @@ fun VoiceSettingsSection() {
             }
         } else {
             Text("Offline engine installed.", Modifier.padding(top = 6.dp), color = dim)
-            OutlinedButton(onClick = { VoskModelStore.delete(ctx); modelReady = false; Prefs.wakeEngine = "phone"; engine = "phone"; WakeService.reload() },
+            OutlinedButton(onClick = { VoskModelStore.delete(ctx); modelReady = false; Prefs.wakeEngine = "phone"; Prefs.engineChosen = true; engine = "phone"; WakeService.reload() },
                 modifier = Modifier.padding(top = 4.dp)) { Text("Remove offline engine") }
         }
 
@@ -165,6 +174,19 @@ fun VoiceSettingsSection() {
             listOf("always" to "Always", "screen" to "Screen on only", "charging" to "Charging only").forEach { (k, n) ->
                 FilterChip(selected = listenWhen == k, onClick = { Prefs.listenWhen = k; listenWhen = k; WakeService.reload() }, label = { Text(n) })
             }
+        }
+        Text("When EV hears \"Hey EV\"", Modifier.padding(top = 12.dp), color = ink)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("none" to "Nothing (silent)", "vibrate" to "Short vibration", "beep" to "Beep").forEach { (k, n) ->
+                FilterChip(selected = cue == k, onClick = { Prefs.cue = k; cue = k }, label = { Text(n) })
+            }
+        }
+        Text("The Mic button in the chat", Modifier.padding(top = 12.dp), color = ink)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = micEngine == "offline", enabled = modelReady, onClick = { Prefs.micEngine = "offline"; micEngine = "offline" },
+                label = { Text("Offline: silent") })
+            FilterChip(selected = micEngine == "phone" || !modelReady, onClick = { Prefs.micEngine = "phone"; micEngine = "phone" },
+                label = { Text("Phone speech service: more accurate, may beep") })
         }
         Text("Android does not let an app keep the microphone off and still hear \"Hey EV\"; Google's assistant uses special chip hardware for that. " +
             "With the offline engine EV listens only on this phone: nothing is recorded, saved or sent anywhere until it hears \"Hey EV\". " +
@@ -191,7 +213,7 @@ fun VoiceSettingsSection() {
         if (voices.isEmpty()) Text("No voices added yet.", color = dim)
         voices.forEach { v ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(v.name, color = ink)
+                Text(v.name + if (v.v < 2) "  (add again for unlock)" else "", color = ink)
                 OutlinedButton(onClick = {
                     VoicePrint.remove(v.name); voices = VoicePrint.profiles()
                     if (voices.isEmpty()) { Prefs.voiceLock = false; lock = false }
@@ -251,6 +273,20 @@ fun VoiceSettingsSection() {
             Spacer(Modifier.width(8.dp))
             Text("Allow \"Hey EV, unlock\" to type my PIN", color = ink)
         }
+        val oldVoices = voices.any { it.v < 2 }
+        val ready = listOf(
+            "PIN saved on this phone" to pinSaved,
+            "Recognise my voice is on, with a voice added" to (lock && voices.isNotEmpty()),
+            "Voices added with the short Hey EV phrases" to (voices.isNotEmpty() && !oldVoices),
+            "Offline engine in use (the phone speech service cannot check a voice)" to (engine == "offline" && modelReady),
+            "EV AI is switched on in Accessibility" to access,
+            "Hey EV is listening" to wake)
+        Text("Checklist", Modifier.padding(top = 8.dp), color = ink)
+        ready.forEach { (n, ok) -> Text((if (ok) "✓  " else "✗  ") + n, color = if (ok) dim else MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+        var ulog by remember { mutableStateOf(WakeService.unlockLog()) }
+        LaunchedEffect(Unit) { while (true) { delay(1000); ulog = WakeService.unlockLog() } }
+        Text("Last attempts (newest first)", Modifier.padding(top = 8.dp), color = ink)
+        Text(if (ulog.isEmpty()) "Nothing yet. Lock the phone and say \"Hey EV, unlock\"." else ulog, color = dim, fontSize = 11.sp)
         Text("Accessibility: " + if (access) "on" else "off", Modifier.padding(top = 6.dp), color = dim)
         if (!access) OutlinedButton(onClick = {
             ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
