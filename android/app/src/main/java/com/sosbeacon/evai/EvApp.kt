@@ -8,6 +8,7 @@ class EvApp : Application() {
         super.onCreate()
         ctx = applicationContext
         Prefs.init(this)
+        Quiet.recover()
     }
 
     companion object {

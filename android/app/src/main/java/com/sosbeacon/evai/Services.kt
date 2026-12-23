@@ -24,6 +24,7 @@ import android.widget.Toast
 class EvAccess : AccessibilityService() {
     override fun onServiceConnected() { instance = this }
     override fun onUnbind(intent: Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
+    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -157,7 +158,7 @@ class EvAccess : AccessibilityService() {
     }
 
     companion object {
-        var instance: EvAccess? = null
+        @Volatile var instance: EvAccess? = null
         @Volatile var pendingPackage: String? = null
         @Volatile var pendingDeadline = 0L
 

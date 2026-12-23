@@ -31,6 +31,7 @@ object Quiet {
                     if (s in muted || a.isStreamMute(s)) continue
                     try { a.adjustStreamVolume(s, AudioManager.ADJUST_MUTE, 0); muted += s } catch (_: Exception) {}
                 }
+                save()
             }
         } catch (_: Exception) {}
         h.removeCallbacks(release)
@@ -44,6 +45,20 @@ object Quiet {
             for (s in muted.toList()) try { a.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
         } catch (_: Exception) {}
         muted.clear()
+        save()
+    }
+
+    private fun sp() = EvApp.ctx.getSharedPreferences("evai_quiet", Context.MODE_PRIVATE)
+    private fun save() { try { sp().edit().putString("muted", muted.joinToString(",")).apply() } catch (_: Exception) {} }
+
+    /** If the app was killed while it had streams muted, give those streams back (called once at app start). */
+    fun recover() {
+        try {
+            val left = sp().getString("muted", "").orEmpty().split(",").mapNotNull { it.toIntOrNull() }
+            val a = am()
+            for (s in left) try { a.adjustStreamVolume(s, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+            if (left.isNotEmpty()) sp().edit().putString("muted", "").apply()
+        } catch (_: Exception) {}
     }
 
     /** What EV does when it hears "Hey EV" (Settings, Voice). Nothing by default: no sound. */

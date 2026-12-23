@@ -30,6 +30,7 @@ import android.speech.SpeechRecognizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.vosk.Recognizer
@@ -47,7 +48,7 @@ class WakeService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var rec: SpeechRecognizer? = null
-    private var running = false
+    @Volatile private var running = false
     private var wantCommand = false          // phone engine: the next result is the command (wake phrase already heard)
     private var wakeLock: PowerManager.WakeLock? = null
     private var keep: PowerManager.WakeLock? = null
@@ -93,7 +94,9 @@ class WakeService : Service() {
         rec = null
         try { wakeLock?.release() } catch (_: Exception) {}
         try { keep?.release() } catch (_: Exception) {}
-        status = "Off"
+        try { scope.cancel() } catch (_: Exception) {}
+        Quiet.unmute()
+        if (!status.startsWith("Off:")) status = "Off"
         super.onDestroy()
     }
 
