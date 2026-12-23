@@ -303,12 +303,12 @@ class WakeService : Service() {
             }
             if (!v.ok) {
                 status = "Voice not recognised (score %.1f, needs %.1f or less). Ignored: \"%s\"".format(Locale.US, v.score, v.limit, cmd.take(30))
-                logUnlock("Heard \"${cmd.take(30)}\": voice NOT recognised (score %.1f, needs %.1f or less). Add your voice again, or choose Relaxed.".format(Locale.US, v.score, v.limit))
+                logUnlock("Heard \"%s\": voice NOT recognised (score %.1f, needs %.1f or less). Add your voice again, or choose Relaxed.".format(Locale.US, cmd.take(30), v.score, v.limit))
                 Voice.speakNow("Sorry, I only listen to " + VoicePrint.profiles().joinToString(" and ") { it.name } + ".")
                 afterReply(2500); return
             }
             status = "Voice recognised: ${v.who}"
-            logUnlock("Heard \"${cmd.take(30)}\": voice recognised as ${v.who} (score %.1f, limit %.1f).".format(Locale.US, v.score, v.limit))
+            logUnlock("Heard \"%s\": voice recognised as %s (score %.1f, limit %.1f).".format(Locale.US, cmd.take(30), v.who, v.score, v.limit))
             voiceOk = true
         }
         run(cmd, voiceOk)
@@ -391,6 +391,7 @@ class WakeService : Service() {
         fun pause(on: Boolean) {
             paused = on
             if (on) instance?.let { w -> w.main.post { try { w.rec?.cancel() } catch (_: Exception) {} } }
+            else reload()                          // cancel() sends no callback, so restart listening
         }
 
         /** The engine, listening rule or voice model changed: restart listening with the new choice. */
