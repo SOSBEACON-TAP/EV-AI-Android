@@ -291,6 +291,8 @@ fun VoiceSettingsSection() {
         if (!access) OutlinedButton(onClick = {
             ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 4.dp)) { Text("Open Accessibility settings") }
+        if (!access) Text("If the EV AI switch is greyed out: Android Settings, Apps, EV AI, the three dots at the top right, Allow restricted settings. Then turn it on.",
+            Modifier.padding(top = 4.dp), color = dim, fontSize = 11.sp)
     }
 
     if (note.isNotEmpty()) Text(note, Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.primary)

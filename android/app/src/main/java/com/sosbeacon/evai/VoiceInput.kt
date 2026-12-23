@@ -98,7 +98,7 @@ object VoiceInput {
                 if (model == null) err = "The offline voice model could not load. In Settings, Voice, choose the phone speech service for the Mic button."
                 else {
                     r = Recognizer(model, 16000f)
-                    ar = Mic.open()
+                    ar = Mic.open() ?: run { Thread.sleep(350); Mic.open() }      // Hey EV may still be letting go of the microphone
                     if (ar == null) err = "The microphone is busy or not allowed."
                     else {
                         val buf = ShortArray(1600)
