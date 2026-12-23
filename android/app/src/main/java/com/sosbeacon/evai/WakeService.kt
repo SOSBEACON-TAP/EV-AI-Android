@@ -69,8 +69,10 @@ class WakeService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(79, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(79, n)
         } catch (e: Exception) {
-            // Android 14+ does not let a microphone service start from the background (after a restart or reboot)
-            status = "Off: Android blocked the microphone from the background"
+            // Either the Microphone permission is missing, or Android 14+ refused a microphone service started from the background
+            val noMic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            status = if (noMic) "Off: allow the Microphone for EV AI (Android Settings, Apps, EV AI, Permissions)"
+                     else "Off: Android blocked the microphone from the background"
             postOff(this)
             stopSelf(); return START_NOT_STICKY
         }
@@ -230,6 +232,7 @@ class WakeService : Service() {
         val why = block()
         if (why != null) { try { rec?.destroy() } catch (_: Exception) {}; rec = null; status = why; again(g, 1500); return }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { status = "This phone has no speech service"; again(g, 15000); return }
+        if (Voice.speaking()) { again(g, 600); return }                   // never listen to EV's own voice
         try { rec?.destroy() } catch (_: Exception) {}
         val r = try {
             if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
@@ -288,8 +291,9 @@ class WakeService : Service() {
 
     // ------------------------------------------------------------------ running a command
     /** A command was heard. [audio] is what was recorded (offline engine only); with Recognise my voice on, it must match an enrolled voice. */
+    @Volatile private var checking = false
+
     private fun accept(cmd: String, audio: ShortArray?) {
-        var voiceOk = false
         if (Prefs.voiceLock && VoicePrint.profiles().isNotEmpty()) {
             if (audio == null) {
                 status = "Recognise my voice needs the offline engine. Ignored: \"${cmd.take(30)}\""
@@ -297,24 +301,41 @@ class WakeService : Service() {
                 Voice.speakNow("Voice check needs the offline engine. Turn it on in Settings.")
                 again(gen); return
             }
-            val v = VoicePrint.verify(audio)
-            if (!v.enough) {
-                status = "Not enough clear speech to check your voice. Ignored: \"${cmd.take(30)}\""
-                logUnlock("Heard \"${cmd.take(30)}\" but there was not enough clear speech to check the voice. Speak louder, closer to the phone.")
-                Voice.speakNow("I couldn't hear you clearly enough to check your voice. Try again a bit louder.")
-                afterReply(2500); return
-            }
-            if (!v.ok) {
-                status = "Voice not recognised (score %.1f, needs %.1f or less). Ignored: \"%s\"".format(Locale.US, v.score, v.limit, cmd.take(30))
-                logUnlock("Heard \"%s\": voice NOT recognised (score %.1f, needs %.1f or less). Add your voice again, or choose Relaxed.".format(Locale.US, cmd.take(30), v.score, v.limit))
-                Voice.speakNow("Sorry, I only listen to " + VoicePrint.profiles().joinToString(" and ") { it.name } + ".")
-                afterReply(2500); return
-            }
-            status = "Voice recognised: ${v.who}"
-            logUnlock("Heard \"%s\": voice recognised as %s (score %.1f, limit %.1f).".format(Locale.US, cmd.take(30), v.who, v.score, v.limit))
-            voiceOk = true
+            if (checking) return
+            checking = true
+            // the voice check does a lot of maths: keep it off the main thread so the screen never freezes
+            Thread {
+                val v = try { VoicePrint.verify(audio) } catch (_: Throwable) { null }
+                main.post {
+                    checking = false
+                    if (v == null) {
+                        status = "The voice check failed. Ignored: \"${cmd.take(30)}\""
+                        logUnlock("Heard \"%s\" but the voice check could not run.".format(Locale.US, cmd.take(30)))
+                        afterReply(2500)
+                    } else judge(cmd, v)
+                }
+            }.start()
+            return
         }
-        run(cmd, voiceOk)
+        run(cmd, false)
+    }
+
+    private fun judge(cmd: String, v: VoicePrint.Verdict) {
+        if (!v.enough) {
+            status = "Not enough clear speech to check your voice. Ignored: \"${cmd.take(30)}\""
+            logUnlock("Heard \"%s\" but there was not enough clear speech to check the voice. Speak louder, closer to the phone.".format(Locale.US, cmd.take(30)))
+            Voice.speakNow("I couldn't hear you clearly enough to check your voice. Try again a bit louder.")
+            afterReply(2500); return
+        }
+        if (!v.ok) {
+            status = "Voice not recognised (score %.1f, needs %.1f or less). Ignored: \"%s\"".format(Locale.US, v.score, v.limit, cmd.take(30))
+            logUnlock("Heard \"%s\": voice NOT recognised (score %.1f, needs %.1f or less). Add your voice again, or choose Relaxed.".format(Locale.US, cmd.take(30), v.score, v.limit))
+            Voice.speakNow("Sorry, I only listen to " + VoicePrint.profiles().joinToString(" and ") { it.name } + ".")
+            afterReply(2500); return
+        }
+        status = "Voice recognised: ${v.who}"
+        logUnlock("Heard \"%s\": voice recognised as %s (score %.1f, limit %.1f).".format(Locale.US, cmd.take(30), v.who, v.score, v.limit))
+        run(cmd, true)
     }
 
     private fun afterReply(delayMs: Long) {
@@ -325,6 +346,7 @@ class WakeService : Service() {
     private fun wake() {
         try {
             val pm = getSystemService(POWER_SERVICE) as PowerManager
+            try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "evai:wake").also { it.acquire(60_000) }
         } catch (_: Exception) {}
     }
@@ -459,12 +481,16 @@ object UnlockLauncher {
             try { a.startActivity(i); return "started through the Accessibility service." } catch (_: Exception) {}
         }
         try { c.startActivity(i) } catch (_: Exception) {}
-        return try { fullScreen(c, i); "asked with a full-screen notification (Accessibility is off, so Android may have blocked a direct start)." }
-        catch (_: Exception) { "tried a direct start only (Android may have blocked it; turn on Accessibility for EV AI)." }
+        return try {
+            if (fullScreen(c, i)) "asked with a full-screen notification (Accessibility is off, so Android may have blocked a direct start)."
+            else "posted a tap-to-unlock notification only: Accessibility is off and Android 14 needs Full-screen notifications allowed for EV AI."
+        } catch (_: Exception) { "tried a direct start only (Android may have blocked it; turn on Accessibility for EV AI)." }
     }
 
-    private fun fullScreen(c: Context, i: Intent) {
+    /** Returns true when Android is allowed to open the screen by itself from this notification. */
+    private fun fullScreen(c: Context, i: Intent): Boolean {
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val allowed = Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()
         nm.createNotificationChannel(NotificationChannel("evai_unlock", "Unlock prompt", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null); enableVibration(false)
         })
@@ -472,6 +498,7 @@ object UnlockLauncher {
         val n = Notification.Builder(c, "evai_unlock").setSmallIcon(android.R.drawable.ic_lock_idle_lock)
             .setContentTitle("EV AI").setContentText("Tap to unlock your phone")
             .setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(8000).build()
-        try { nm.notify(904, n) } catch (_: SecurityException) {}
+        try { nm.notify(904, n) } catch (_: SecurityException) { return false }
+        return allowed
     }
 }

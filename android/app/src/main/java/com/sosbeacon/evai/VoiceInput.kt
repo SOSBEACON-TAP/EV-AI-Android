@@ -33,8 +33,11 @@ object VoiceInput {
         stop()
         WakeService.pause(true)
         val app = ctx.applicationContext
+        try { rec?.destroy() } catch (_: Exception) {}          // an older phone recogniser must not live on and answer later
+        rec = null
         if (useOffline(app)) { startOffline(app, onPartial, onResult, onError); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { finish(); onError("Voice input isn't available on this phone."); return }
+        val my = sess.incrementAndGet()
         val r = SpeechRecognizer.createSpeechRecognizer(app)
         rec = r
         r.setRecognitionListener(object : RecognitionListener {
@@ -45,14 +48,17 @@ object VoiceInput {
             override fun onEndOfSpeech() { Quiet.mute(1000) }
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {
+                if (sess.get() != my) return
                 partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
             }
             override fun onResults(results: Bundle?) {
+                if (sess.get() != my) return                  // a newer session owns the microphone now
                 Quiet.mute(1000)
                 finish()
                 onResult(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
             }
             override fun onError(error: Int) {
+                if (sess.get() != my) return
                 Quiet.mute(1000)
                 finish()
                 when (error) {
