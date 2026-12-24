@@ -317,6 +317,13 @@ fun InsightsScreen() {
                 }
             }
         }
+        Section("Shorts on this phone") {
+            Text("Today: ${ScrollStore.total()} scrolled, ${ScrollStore.totalWatched()} watched", color = MaterialTheme.colorScheme.onBackground)
+            Text("Last 7 days: ${(0..6).sumOf { ScrollStore.total(it) }} scrolled, ${(0..6).sumOf { ScrollStore.totalWatched(it) }} watched",
+                Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onBackground)
+            Text("Scrolled is every short that came on screen. Watched means it stayed on screen ${ScrollStore.WATCH_SECONDS} seconds or more.",
+                Modifier.padding(top = 4.dp), color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
+        }
         OutlinedButton(onClick = { tick++ }) { Text("Refresh") }
         WatchSection()
         LaptopUsage(tick)
@@ -349,6 +356,8 @@ fun LaptopUsage(tick: Int) {
             Text("Laptop summary from $when_", color = ink.copy(alpha = 0.6f), modifier = Modifier.padding(bottom = 6.dp))
             val today = days.lastOrNull()
             Text("Today · ${Usage.fmt(today?.totalMs ?: 0L)}", color = ink, modifier = Modifier.padding(bottom = 4.dp))
+            Text("Shorts on the laptop: today ${today?.scrolled ?: 0} scrolled, ${today?.watched ?: 0} watched · last 7 days ${days.sumOf { it.scrolled }} scrolled, ${days.sumOf { it.watched }} watched",
+                color = ink.copy(alpha = 0.8f), modifier = Modifier.padding(bottom = 6.dp))
             LaptopBars(today?.apps ?: emptyList())
             val week = days.flatMap { it.apps }.groupBy({ it.first }, { it.second }).map { it.key to it.value.sum() }.sortedByDescending { it.second }
             Text("Last 7 days · ${Usage.fmt(days.sumOf { it.totalMs })}", color = ink, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))

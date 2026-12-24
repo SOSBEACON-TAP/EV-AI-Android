@@ -62,6 +62,9 @@ object Prefs {
     var watchJson by StrPref("watch_json", "[]")                // the watch numbers EV last read from NoiseFit
     var watchRaw by StrPref("watch_raw", "")
     var watchTs by LongPref("watch_ts", 0L)
+    var watchPkg by StrPref("watch_pkg", "")                   // the app the user chose to read their watch data from ("" = look for NoiseFit)
+    var watchStudy by StrPref("watch_study", "")               // Baymax's last study of that data
+    var watchStudyTs by LongPref("watch_study_ts", 0L)
     var voiceprints by StrPref("voiceprints", "[]")            // enrolled voices, stored on this phone only
     var lastSeen by LongPref("last_seen", 0L)
     var jarvis by BoolPref("jarvis", false)

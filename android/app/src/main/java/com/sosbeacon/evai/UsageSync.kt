@@ -16,7 +16,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** One day of one device: total ms and the top apps. */
-data class DayUsage(val day: String, val totalMs: Long, val apps: List<Pair<String, Long>>)
+data class DayUsage(val day: String, val totalMs: Long, val apps: List<Pair<String, Long>>, val scrolled: Int = 0, val watched: Int = 0)
 
 /** Shares app names and times (nothing else) with the paired laptop, encrypted with a key from the pairing code. */
 object UsageSync {
@@ -50,7 +50,8 @@ object UsageSync {
             val to = if (d > 0) Usage.startOfDay(d - 1) else System.currentTimeMillis()
             val apps = Usage.perApp(c, from, to)
             DayUsage(fmt.format(Date(from)), apps.sumOf { it.second },
-                apps.take(5).map { Usage.label(c, it.first).take(24) to it.second })
+                apps.take(5).map { Usage.label(c, it.first).take(24) to it.second },
+                ScrollStore.total(d), ScrollStore.totalWatched(d))
         }
     }
 
@@ -58,7 +59,7 @@ object UsageSync {
         val id = id() ?: return false
         val arr = JSONArray()
         days.forEach { d ->
-            arr.put(JSONObject().put("d", d.day).put("t", d.totalMs / 1000)
+            arr.put(JSONObject().put("d", d.day).put("t", d.totalMs / 1000).put("s", d.scrolled).put("sw", d.watched)
                 .put("a", JSONArray().also { a -> d.apps.forEach { a.put(JSONArray().put(it.first).put(it.second / 1000)) } }))
         }
         val watch = JSONArray().also { w -> WatchReader.items().take(12).forEach { w.put(JSONArray().put(it.first.take(40)).put(it.second.take(40))) } }
@@ -94,7 +95,8 @@ object UsageSync {
                     val d = days.getJSONObject(i)
                     val a = d.optJSONArray("a") ?: JSONArray()
                     DayUsage(d.optString("d"), d.optLong("t") * 1000,
-                        (0 until a.length()).map { j -> a.getJSONArray(j).let { it.getString(0) to it.getLong(1) * 1000 } })
+                        (0 until a.length()).map { j -> a.getJSONArray(j).let { it.getString(0) to it.getLong(1) * 1000 } },
+                        d.optInt("s"), d.optInt("sw"))
                 }
             }
             null

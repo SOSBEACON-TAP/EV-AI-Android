@@ -42,6 +42,15 @@ object ScrollStore {
     val APPS = listOf("YouTube Shorts", "Instagram Reels", "TikTok")
     fun total(daysAgo: Int = 0): Int = APPS.sumOf { count(it, daysAgo) }
 
+    /** Scrolled = every short that came on screen. Watched = it was still on screen WATCH_SECONDS later. */
+    const val WATCH_SECONDS = 10
+    fun watched(app: String, daysAgo: Int = 0): Int = sp.getInt("${day(daysAgo)}|$app|w", 0)
+    fun totalWatched(daysAgo: Int = 0): Int = APPS.sumOf { watched(it, daysAgo) }
+    fun addWatched(app: String) {
+        val k = "${day()}|$app|w"
+        sp.edit().putInt(k, sp.getInt(k, 0) + 1).apply()
+    }
+
     /** Adds one swipe and returns today's total. Old days are cleaned up. */
     fun add(app: String): Int {
         val k = "${day()}|$app"
@@ -55,7 +64,9 @@ object ScrollStore {
     fun summary(): String {
         val t = total()
         if (t == 0) return "No short videos counted yet today."
-        return "Today you scrolled $t short videos: " + APPS.filter { count(it) > 0 }.joinToString(", ") { "${count(it)} on $it" } + "."
+        val w = totalWatched()
+        return "Today you scrolled $t short videos: " + APPS.filter { count(it) > 0 }.joinToString(", ") { "${count(it)} on $it" } +
+            (if (w > 0) ". You watched $w of them for $WATCH_SECONDS seconds or more." else ".")
     }
 }
 
@@ -103,9 +114,27 @@ object ShortsCounter {
         count(c, app, "")
     }
 
+    private var watchApp = ""
+    private val watchCheck = Runnable { checkWatched() }
+
+    /** 10 seconds after a short came on screen: if no newer short has come and the same feed is still open, that short was watched. */
+    private fun checkWatched() {
+        val app = watchApp
+        if (app.isEmpty() || !ScrollStore.enabled) return
+        if (System.currentTimeMillis() - counted < (ScrollStore.WATCH_SECONDS * 1000L - 500L)) return
+        val root = try { EvAccess.instance?.rootInActiveWindow } catch (_: Exception) { null } ?: return
+        if (appFor(root.packageName?.toString() ?: "") != app) return
+        if (!inShortFeed(root)) return
+        watchApp = ""                                                         // once per short
+        ScrollStore.addWatched(app)
+    }
+
     private fun count(c: Context, app: String, how: String) {
         val total = ScrollStore.add(app)
         counted = System.currentTimeMillis()
+        watchApp = app
+        handler.removeCallbacks(watchCheck)
+        handler.postDelayed(watchCheck, ScrollStore.WATCH_SECONDS * 1000L)
         debug += "  -> counted ($total)$how"
         if (total % 25 == 0) {
             val msg = "You have scrolled $total short videos today."
@@ -169,8 +198,9 @@ fun ScrollsScreen() {
             }
             key(tick) {
                 Text("${ScrollStore.total()}", fontSize = 48.sp, color = MaterialTheme.colorScheme.primary)
-                Text("short videos today")
-                ScrollStore.APPS.forEach { Text("$it: ${ScrollStore.count(it)}", Modifier.padding(top = 4.dp)) }
+                Text("short videos scrolled today")
+                ScrollStore.APPS.forEach { Text("$it: ${ScrollStore.count(it)} scrolled, ${ScrollStore.watched(it)} watched", Modifier.padding(top = 4.dp)) }
+                Text("${ScrollStore.totalWatched()} watched (on screen ${ScrollStore.WATCH_SECONDS} seconds or more)", Modifier.padding(top = 6.dp))
             }
             if (!access) {
                 Text("Turn on the EV AI Accessibility setting so EV can see swipes.", Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error)
@@ -184,7 +214,7 @@ fun ScrollsScreen() {
         Section("Last 7 days") {
             key(tick) { for (d in 0..6) {
                 val cal = Calendar.getInstance(); cal.add(Calendar.DAY_OF_YEAR, -d)
-                Text(SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(cal.timeInMillis)) + ":  ${ScrollStore.total(d)}")
+                Text(SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(cal.timeInMillis)) + ":  ${ScrollStore.total(d)} scrolled, ${ScrollStore.totalWatched(d)} watched")
             } }
         }
         Text("EV counts a swipe when the short-video feed scrolls. It does not read what you watch. Apps change their screens, so the count can be a little off. EV says a number every 25 videos.",
